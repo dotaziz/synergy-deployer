@@ -4,6 +4,7 @@ import { ensureManagedServers,uuid } from '@/lib/managed-servers'
 import { decryptSecret,encryptSecret } from '@/lib/secret-crypto'
 import { environmentText,parseEnvironmentText } from '@/lib/environment-text'
 import { validateApp } from '@/scripts/manager-agent.cjs'
+import { checkVaultMarkers } from '@/lib/vault-env'
 
 export function remoteEnvironmentFiles(app:{env_files_ciphertext?:string;env_ciphertext:string}):Record<string,string>{
   return app.env_files_ciphertext?JSON.parse(decryptSecret(app.env_files_ciphertext)):{'.env':environmentText(JSON.parse(decryptSecret(app.env_ciphertext))),'.env.local':''}
@@ -28,7 +29,7 @@ export async function saveRemoteEnvironmentFile(serverId:string,appId:string,bod
     const files=remoteEnvironmentFiles(app)
     if(typeof body.previousContent!=='string'||body.previousContent!==(files[file]||''))throw new ApiError('This file changed elsewhere. Reload it before saving.',409)
     files[file]=body.content
-    let environment;try{environment={...parseEnvironmentText(files['.env']||''),...(app.project_type==='laravel'?{}:parseEnvironmentText(files['.env.local']||''))};validateApp({...app,start_cmd:app.start_cmd||'npm start',environment})}catch(error){throw new ApiError((error as Error).message,400)}
+    let environment;try{environment={...parseEnvironmentText(files['.env']||''),...(app.project_type==='laravel'?{}:parseEnvironmentText(files['.env.local']||''))};validateApp({...app,start_cmd:app.start_cmd||'npm start',environment});checkVaultMarkers(environment,files,app.project_type)}catch(error){throw new ApiError((error as Error).message,400)}
     await client.query("update remote_apps set env_files_ciphertext=$3,env_ciphertext=$4,env_names=$5,setup_decisions=setup_decisions||jsonb_build_object('environment','reviewed') where server_id=$1 and id=$2",[serverId,appId,encryptSecret(JSON.stringify(files)),encryptSecret(JSON.stringify(environment)),Object.keys(environment).sort()])
     await client.query('insert into audit_logs(user_id,action,resource,details) values($1,$2,$3,$4)',[actor,'remote.environment.save',appId,JSON.stringify({serverId,file})])
     await client.query('commit');return{ok:true}

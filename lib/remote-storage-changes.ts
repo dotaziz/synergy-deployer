@@ -1,7 +1,7 @@
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
 import type {PoolClient} from 'pg'
 import {ApiError} from './api'
-import {decryptSecret,encryptSecret} from './secret-crypto'
+import {decryptSecret,encryptSecret,untagged} from './secret-crypto'
 import {ensureRemoteStorage,remoteStorageService,syncRemotePrimaryMetadata} from './remote-storage'
 import {admitResource,enqueueResource,resourceTransaction} from './remote-resources'
 import {remoteEnvironmentFiles} from './remote-environment'
@@ -32,7 +32,7 @@ export async function prepareRemoteStorageChange(client:PoolClient,serverId:stri
     connection:{provider:item.provider,host:item.host,port:item.port,database:item.database_name,username:item.username,password:decryptSecret(item.password_ciphertext),tls:item.tls_enabled},
     administrator:{provider:item.provider,host:item.host,port:item.port,database:'postgres',username:item.administrator,password:decryptSecret(item.administrator_ciphertext),tls:item.tls_enabled},
     apps:selected.map(a=>({id:a.id,name:a.name,commit:a.live_commit,serviceId:linked.find(s=>s.app_id===a.id).id})),serviceIds:linked.map(s=>s.id)}
-  const metadataHash=hash({input,services:linked.map(s=>[s.id,s.app_id,s.connection_id,s.username,s.password_ciphertext,s.application_primary,s.options.ownership,s.options.injectEnv]),apps:selected.map(a=>[a.id,a.live_commit,a.project_type,a.env_ciphertext,a.env_files_ciphertext])})
+  const metadataHash=hash({input,services:linked.map(s=>[s.id,s.app_id,s.connection_id,s.username,untagged(s.password_ciphertext),s.application_primary,s.options.ownership,s.options.injectEnv]),apps:selected.map(a=>[a.id,a.live_commit,a.project_type,untagged(a.env_ciphertext),a.env_files_ciphertext])})
   return{input,metadataHash}
 }
 export async function reviewRemoteDedicatedUser(serverId:string,id:string,actor:string){

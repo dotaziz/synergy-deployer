@@ -2,7 +2,7 @@ import {createHash,randomBytes,randomUUID} from 'node:crypto'
 import type {PoolClient} from 'pg'
 import {ApiError} from './api'
 import {query} from './db'
-import {decryptSecret,encryptSecret} from './secret-crypto'
+import {decryptSecret,encryptSecret,untagged} from './secret-crypto'
 import {ensureRemoteStorage,syncRemotePrimaryMetadata} from './remote-storage'
 import {prepareRemoteStorageChange} from './remote-storage-changes'
 import {admitResource,enqueueResource,resourceTransaction} from './remote-resources'
@@ -19,7 +19,7 @@ async function prepare(client:PoolClient,serverId:string,id:string,targetId?:str
   const target=targetId?targets.find(c=>c.id===targetId):targets[0]
   if(targetId&&!target)throw new ApiError('The reviewed destination is no longer a verified PostgreSQL connection',409)
   const input={...base.input,operation:'move-plan',target:target?{provider:'postgresql',host:target.host,port:target.port,database:'postgres',username:target.username,password:decryptSecret(target.password_ciphertext),tls:target.tls_enabled}:null,targetId:target?.id||null,targetName:target?.name||null}
-  return{input,metadataHash:hash({source:base.metadataHash,target:target?[target.id,target.host,target.port,target.username,target.password_ciphertext,target.tls_enabled]:null})}
+  return{input,metadataHash:hash({source:base.metadataHash,target:target?[target.id,target.host,target.port,target.username,untagged(target.password_ciphertext),target.tls_enabled]:null})}
 }
 const display=(row:Row)=>({id:row.id,status:row.status==='needs_review'?'interrupted':row.status,log:row.error||(row.status==='succeeded'?'The agent verified the copy and switched the linked applications. The original database is preserved.':row.status==='rolled_back'?'The applications use the original database. No source data was deleted.':''),error:row.error,copy_path:null,started_at:row.created_at,finished_at:row.finished_at})
 export async function remoteStorageMove(serverId:string,id:string){await ensureRemoteStorage(serverId);const row=(await query("select * from remote_storage_changes where server_id=$1 and id=$2 and kind='move'",[serverId,uuid(id)])).rows[0];if(!row)throw new ApiError('Database move not found on this server',404);return{move:display(row)}}

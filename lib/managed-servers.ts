@@ -6,6 +6,7 @@ import { repositoryPath,repositoryUrl } from '@/lib/git-provider-policy'
 import { getGitConnection, getGitHubConnectionToken } from '@/lib/github-connections'
 import { cleanInspection, REMOTE_SETUP_CAPABILITY } from '@/lib/remote-setup-policy'
 import { decryptSecret, encryptSecret } from '@/lib/secret-crypto'
+import { checkVaultMarkers, fillVaultEnvironment, resolveVaultEnvironment } from '@/lib/vault-env'
 import { databaseEnvironment, jobSecrets, INFRASTRUCTURE_CAPABILITY, PROTOCOL_VERSION, CONSOLE_CAPABILITY, RUNTIME_CAPABILITY, LAN_CAPABILITY, validateLanSelection, validateRuntimeSelection, redact, sanitizeMetrics, validateApp } from '@/scripts/manager-agent.cjs'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -235,7 +236,7 @@ export async function saveRemoteApp(serverId: string, appId: string | null, body
       const previous = (await client.query('select env_ciphertext,env_names from remote_apps where id=$1 and server_id=$2', [appId, serverId])).rows[0]
       if (!previous) throw new ApiError('App not found', 404)
       envCipher = previous.env_ciphertext; envNames = previous.env_names
-    } else { envCipher = encryptSecret(JSON.stringify(app.environment)); envNames = Object.keys(app.environment).sort() }
+    } else { checkVaultMarkers(app.environment); envCipher = encryptSecret(JSON.stringify(app.environment)); envNames = Object.keys(app.environment).sort() }
     const values = [serverId,app.name,app.repo_url,app.branch,app.install_cmd,app.build_cmd,app.start_cmd,app.port,app.health_path,
       app.access_mode,app.hostname,app.ip_address,app.ip_port,connectionId,envCipher,envNames]
     const result = appId ? await client.query(`update remote_apps set name=$2,repo_url=$3,branch=$4,install_cmd=$5,build_cmd=$6,start_cmd=$7,
@@ -268,11 +269,18 @@ export async function queueRemoteDeploy(serverId: string, appId: string, userId:
   await ensureManagedServers(); uuid(serverId); uuid(appId)
   // Resolve credentials BEFORE holding a transaction connection. A burst of queued
   // requests must not exhaust the pool while one holder needs a second connection.
-  const before = (await query<{ git_connection_id: string | null }>('select git_connection_id from remote_apps where id=$1 and server_id=$2', [appId, serverId])).rows[0]
+  const before = (await query<{ git_connection_id: string | null; name: string; environment_name: string | null; env_ciphertext: string; env_files_ciphertext: string | null; project_type: string | null }>(
+    'select git_connection_id,name,environment_name,env_ciphertext,env_files_ciphertext,project_type from remote_apps where id=$1 and server_id=$2', [appId, serverId])).rows[0]
   if (!before) throw new ApiError('App not found', 404)
   const connection = before.git_connection_id ? await getGitConnection(before.git_connection_id) : null
   const git = connection ? { username: connection.provider === 'github' ? 'x-access-token' : connection.account_login,
     token: await getGitHubConnectionToken(before.git_connection_id, false), caPem: connection.ca_pem } : null
+  // Values the environment asks the vault for (vault:generate, vault:provided, vault:<path>); see vault-env.ts.
+  // A failure is raised only where the environment is used, so a repeated webhook delivery of a commit that
+  // is already deployed or queued is still answered while the vault is unreachable.
+  const vaultFill = await Promise.resolve().then(() => resolveVaultEnvironment({ id: appId, name: before.name, environment_name: before.environment_name, project_type: before.project_type },
+    JSON.parse(decryptSecret(before.env_ciphertext)), before.env_files_ciphertext ? JSON.parse(decryptSecret(before.env_files_ciphertext)) : undefined, `deploy ${before.name}`))
+    .then(fill => ({ fill }), (error: unknown) => ({ fill: null, error }))
   const client = await db.connect()
   let jobId = ''
   try {
@@ -335,10 +343,12 @@ export async function queueRemoteDeploy(serverId: string, appId: string, userId:
     if (connection) repositoryPath(app.repo_url, connection)
     const database = app.database_config?.status === 'ready' && app.database_ciphertext ? JSON.parse(decryptSecret(app.database_ciphertext)) : null
     const managedEnvironment=app.storage_catalog_enabled?await (await import('./remote-storage')).remoteStorageEnvironment(client,serverId,app):database?databaseEnvironment(database):{}
-    const environment = { ...JSON.parse(decryptSecret(app.env_ciphertext)), ...managedEnvironment }
+    if ('error' in vaultFill) throw vaultFill.error
+    const filled = fillVaultEnvironment(JSON.parse(decryptSecret(app.env_ciphertext)), app.env_files_ciphertext ? JSON.parse(decryptSecret(app.env_files_ciphertext)) : undefined, vaultFill.fill)
+    const environment = { ...filled.environment, ...managedEnvironment }
     try{validateRuntimeSelection(app.runtime_versions||{},server.metrics)}catch(error){throw new ApiError((error as Error).message,409)}
     if(!server.metrics?.capabilities?.includes('application-control-v1'))throw new ApiError('Update the agent before deploying with the application security gate and readiness controls',409)
-    const payload = { ...validateApp({ ...app, environment }), id: app.id, git, project_type: app.project_type,environmentFiles:app.env_files_ciphertext?JSON.parse(decryptSecret(app.env_files_ciphertext)):undefined,managedEnvironment,commitSha,promotion,securityGate:options.override?.scope==='once'?{off:true,once:true,reason:options.override.reason}:remoteGateState(app.security_gate),auditExceptions:loadAuditExceptions().filter(entry=>entry.projectId===app.id), requiredCapability:'application-control-v1' }
+    const payload = { ...validateApp({ ...app, environment }), id: app.id, git, project_type: app.project_type,environmentFiles:filled.files,managedEnvironment,commitSha,promotion,securityGate:options.override?.scope==='once'?{off:true,once:true,reason:options.override.reason}:remoteGateState(app.security_gate),auditExceptions:loadAuditExceptions().filter(entry=>entry.projectId===app.id), requiredCapability:'application-control-v1' }
     const result = await client.query(`insert into ${waiting?'remote_webhook_queue':'remote_jobs'} (server_id,app_id,user_id,payload_ciphertext,trigger,branch,repo_url,requested_commit,promotion_options) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
       [serverId, appId, userId, encryptSecret(JSON.stringify(payload)),promotion?'promote':options.webhook?'webhook':options.rollbackJobId?'rollback':'manual',app.branch,app.repo_url,commitSha||null,reviewedPromotion?JSON.stringify(reviewedPromotion):null])
     jobId = result.rows[0].id

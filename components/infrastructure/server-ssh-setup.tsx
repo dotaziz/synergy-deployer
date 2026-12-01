@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ServerToolSelection, initialToolPlan } from './server-tool-selection'
 import type { ServerInventory, ServerToolPlan } from '@/lib/server-tool-catalog'
+import { SecretField } from '@/components/ui/secret-field'
 
 const input = 'mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm'
 
@@ -48,10 +49,10 @@ export function ServerSshSetup({ serverId, platform, onConnected, onBusyChange }
       <label className="text-sm">SSH port<input disabled={!!busy} className={input} type="number" min={1} max={65535} value={form.port} onChange={e => field('port', e.target.value)} /></label>
       <label className="text-sm">SSH username<input disabled={!!busy} className={input} autoComplete="off" value={form.username} onChange={e => field('username', e.target.value)} /></label>
       <label className="text-sm">SSH login method<select disabled={!!busy} className={input} value={form.authentication} onChange={e => field('authentication',e.target.value)}><option value="password">Password</option><option value="key">Private key</option></select></label>
-      {form.authentication === 'password' ? <label className="text-sm sm:col-span-2">SSH password<input disabled={!!busy} className={input} type="password" autoComplete="new-password" value={form.password} onChange={e => field('password', e.target.value)} /></label> : <>
-        <label className="text-sm sm:col-span-2">SSH private key<textarea disabled={!!busy} className={`${input} font-mono`} rows={5} maxLength={16384} autoComplete="off" spellCheck={false} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" value={form.privateKey} onChange={e => field('privateKey',e.target.value)} /></label>
-        <label className="text-sm">Key passphrase (optional)<input disabled={!!busy} className={input} type="password" autoComplete="new-password" value={form.passphrase} onChange={e => field('passphrase',e.target.value)} /></label>
-        {platform !== 'win32' && <label className="text-sm">Sudo password (optional)<input disabled={!!busy} className={input} type="password" autoComplete="new-password" value={form.sudoPassword} onChange={e => field('sudoPassword',e.target.value)} /></label>}
+      {form.authentication === 'password' ? <SecretField label="SSH password" className="text-sm sm:col-span-2" inputClassName={input} disabled={!!busy} value={form.password} onChange={value => field('password', value)} vaultPrefix="servers" vaultPurpose="connect a server over SSH" /> : <>
+        <SecretField multiline label="SSH private key" className="text-sm sm:col-span-2" inputClassName={input} disabled={!!busy} value={form.privateKey} onChange={value => field('privateKey', value.slice(0, 16384))} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" vaultPrefix="servers" vaultPurpose="connect a server over SSH" />
+        <SecretField label="Key passphrase (optional)" className="text-sm" inputClassName={input} disabled={!!busy} value={form.passphrase} onChange={value => field('passphrase', value)} vaultPrefix="servers" vaultPurpose="connect a server over SSH" />
+        {platform !== 'win32' && <SecretField label="Sudo password (optional)" className="text-sm" inputClassName={input} disabled={!!busy} value={form.sudoPassword} onChange={value => field('sudoPassword', value)} vaultPrefix="servers" vaultPurpose="connect a server over SSH" />}
       </>}
       <label className="text-sm sm:col-span-2">Manager HTTPS address reachable from this server<input disabled={!!busy} className={input} type="url" placeholder="https://manager.example.edu" value={form.manager} onChange={e => field('manager', e.target.value)} /></label>
     </div>

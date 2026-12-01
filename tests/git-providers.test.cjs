@@ -5,6 +5,7 @@ const load = require('./server-module.cjs');
 const policy = require('../lib/git-provider-policy.ts');
 const api = require('../lib/git-provider-api.ts');
 const paths = require('../lib/paths.ts');
+const secretCrypto = require('../lib/secret-crypto.ts');
 class ApiError extends Error { constructor(message,status){super(message);this.status=status;} }
 const noDb = { query: async () => { throw new Error('Unexpected database access'); } };
 function connections(query=noDb.query) {
@@ -33,6 +34,8 @@ test('stored tokens survive a fresh module with the same server key and fail wit
   const encrypted=connections().encryptToken('fixture-token-secret');
   assert.ok(!encrypted.includes('fixture-token-secret'));
   assert.equal(connections().decryptToken(encrypted),'fixture-token-secret');
+  // A token copied into Synergy Vault carries a vault tag and still decrypts the same way.
+  assert.equal(connections().decryptToken(secretCrypto.tagSecret('integrations/git/main-1a2b3c4d/token',2,encrypted)),'fixture-token-secret');
   process.env.JWT_SECRET='different-server-key';assert.throws(()=>connections().decryptToken(encrypted));
  } finally {if(previous===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=previous;if(override===undefined)delete process.env.GITHUB_CONNECTIONS_ENCRYPTION_KEY;else process.env.GITHUB_CONNECTIONS_ENCRYPTION_KEY=override;}
 });

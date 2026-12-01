@@ -1,4 +1,5 @@
 import { query } from '@/lib/db'
+import { resolveVaultEnvironment } from '@/lib/vault-env'
 import { runCommand } from '@/lib/exec'
 import { prepareGitAccess, gitEnvironment, gitCommand } from '@/lib/git-access'
 import { existsSync, readFileSync } from 'fs'
@@ -64,6 +65,21 @@ function loadProjectEnvFile(rootPath: string, projectType?: ProjectType | null):
     }
   }
   return merged
+}
+
+/**
+ * Values the project's .env files ask the vault for (vault:generate, vault:provided, vault:<path>; see
+ * vault-env.ts), by name. They reach builds and PM2 as environment variables, which apps read ahead of
+ * their .env files (Next.js, dotenv, Laravel), so the secrets never touch the disk. Empty, without any
+ * vault call, when the files ask for nothing.
+ */
+export async function projectVaultEnv(projectId: string, rootPath: string, projectType: ProjectType | null | undefined, purpose: string): Promise<Record<string, string>> {
+  const fileEnv = loadProjectEnvFile(rootPath, projectType)
+  if (!Object.values(fileEnv).some(value => value.startsWith('vault:'))) return {}
+  const row = (await query<{ name: string; environment: string | null }>('select name, environment from projects where id=$1', [projectId])).rows[0]
+  if (!row) throw new Error('Application not found')
+  const fill = await resolveVaultEnvironment({ id: projectId, name: row.name, environment_name: row.environment, project_type: projectType }, fileEnv, undefined, `${purpose} ${row.name}`)
+  return fill?.values ?? {}
 }
 
 export interface DeployProject {
@@ -372,7 +388,7 @@ export async function restartWithFreshEnvironment(projectId: string, onProgress?
   if (!project) throw new Error('Application not found')
   if (!/^[A-Za-z0-9._-]+$/.test(project.pm2_name)) throw new Error('Invalid PM2 application name')
   Object.assign(project, await appStartSettings(project.id))
-  const databaseEnv = { ...await getProjectDatabaseEnv(project.id), ...await getProjectDataServiceEnv(project.id) }
+  const databaseEnv = { ...await projectVaultEnv(project.id, project.root_path, project.project_type, 'restart'), ...await getProjectDatabaseEnv(project.id), ...await getProjectDataServiceEnv(project.id) }
   const env = getRuntimeEnv(project, project.root_path, databaseEnv)
   if (normalizeProjectType(project.project_type) === 'laravel') {
     // Laravel caches configuration, including database credentials.
@@ -627,7 +643,8 @@ async function runDeployAsync(project: DeployProject, options: DeployOptions, de
     if (startupWarning) throw new Error(startupWarning)
     const startCommand = getStartCommand(project)
     if (startCommand) managedStartCommand(startCommand, normalizeProjectType(project.project_type), project.port)
-    const databaseEnv = { ...await getProjectDatabaseEnv(project.id), ...await getProjectDataServiceEnv(project.id) }
+    // Managed values (vault, then databases) are applied over the .env files, at build and at runtime.
+    const databaseEnv = { ...await projectVaultEnv(project.id, root, project.project_type, 'deploy'), ...await getProjectDatabaseEnv(project.id), ...await getProjectDataServiceEnv(project.id) }
     const projectEnv = { ...loadProjectEnvFile(root, project.project_type), ...databaseEnv,
       ...projectRuntimeEnvironment(project.runtime_versions), ...getProjectPortEnvironment(project.project_type, project.port),
       BRANCH: branch, npm_config_prefer_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' }
@@ -1025,7 +1042,7 @@ export async function switchStartMethod(projectId: string, method: 'direct' | 'r
     if (!current.pm2_env.pm_cwd || path.resolve(current.pm2_env.pm_cwd).toLowerCase() !== path.resolve(base.root_path).toLowerCase()) throw new Error('The PM2 process does not belong to this app folder')
     if (current.pm2_env.status !== 'online') throw new Error('Start the app first; only a running app can be switched')
 
-    const databaseEnv = { ...await getProjectDatabaseEnv(projectId), ...await getProjectDataServiceEnv(projectId) }
+    const databaseEnv = { ...await projectVaultEnv(projectId, base.root_path, base.project_type, 'restart'), ...await getProjectDatabaseEnv(projectId), ...await getProjectDataServiceEnv(projectId) }
     const previous = { ...base }
     const next = { ...base, start_method: method === 'direct' ? 'direct' : null }
     const startWith = async (project: DeployProject) => {

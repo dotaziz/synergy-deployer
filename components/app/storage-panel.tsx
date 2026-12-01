@@ -8,6 +8,8 @@ import { ArrowUpRight, Database, KeyRound, Layers, Link2, Loader2, MoreHorizonta
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { SecretField, type SecretSource } from '@/components/ui/secret-field'
+import { DATABASE_PASSWORD_RULE } from '@/lib/vault-policy'
 import { DataMigrationWizard } from '@/components/data-migration-wizard'
 import { DataRemovalAction } from '@/components/data-removal-action'
 import { ChoiceCard, Section, roleLabels } from './section'
@@ -76,6 +78,9 @@ export function StoragePanel({ projectId, projectName, projectType, role, onChan
   const [form, setForm] = useState({ connectionId: '', name: 'primary', envPrefix: 'PRIMARY', databaseName: '', authSource:'',customCredentials: false, username: '', password: '', confirm: '', applicationPrimary: true, backup: true, syncEnv: false, sourceServiceId: '' })
   const [passwordFor, setPasswordFor] = useState<Service | null>(null)
   const [password, setPassword] = useState({ value: '', confirm: '' })
+  // Generated and vault-filled passwords cannot be mistyped, so only typed ones need confirming.
+  const [formSource, setFormSource] = useState<SecretSource>('typed')
+  const [passwordSource, setPasswordSource] = useState<SecretSource>('typed')
   const isAdmin = role === 'admin'
   const browserApp = projectType === 'angular'
 
@@ -107,6 +112,7 @@ export function StoragePanel({ projectId, projectName, projectType, role, onChan
   const openAdd = (next: AddMode) => {
     const recommended = usableConnections.find(connection => connection.is_default) || usableConnections[0]
     setMode(next)
+    setFormSource('typed')
     setForm(current => ({ ...current, connectionId: next === 'new' ? recommended?.id || '' : next === 'existing' ? connections[0]?.id || '' : '',
       name: 'primary', envPrefix: 'PRIMARY', databaseName: '', authSource:'',customCredentials: false, username: '', password: '', confirm: '',
       applicationPrimary: !hasPrimary, backup: true, syncEnv: false, sourceServiceId: available[0]?.id || '' }))
@@ -283,7 +289,7 @@ export function StoragePanel({ projectId, projectName, projectType, role, onChan
                         {serverId&&<DropdownMenu.Item className={menuItem} disabled={!isAdmin||busy} onSelect={()=>void testConnection(service)}><RefreshCw className="h-3.5 w-3.5"/>Test saved connection</DropdownMenu.Item>}
                         {serverId&&service.credential_recovery&&<DropdownMenu.Item className={menuItem} disabled={!isAdmin||busy} onSelect={()=>void testConnection(service,true)}><KeyRound className="h-3.5 w-3.5"/>Recover password change</DropdownMenu.Item>}
                         <DropdownMenu.Item className={menuItem} disabled={service.application_primary || !isAdmin || service.options?.ownership === 'adopted'} onSelect={() => void makePrimary(service)}><Star className="h-3.5 w-3.5" />Make main database</DropdownMenu.Item>
-                        <DropdownMenu.Item className={menuItem} disabled={!isAdmin || !!service.options?.ownership && service.options.ownership !== 'manager' || service.provider === 'redis'} onSelect={() => { setPasswordFor(service); setPassword({ value: '', confirm: '' }) }}><KeyRound className="h-3.5 w-3.5" />Change password</DropdownMenu.Item>
+                        <DropdownMenu.Item className={menuItem} disabled={!isAdmin || !!service.options?.ownership && service.options.ownership !== 'manager' || service.provider === 'redis'} onSelect={() => { setPasswordFor(service); setPassword({ value: '', confirm: '' }); setPasswordSource('typed') }}><KeyRound className="h-3.5 w-3.5" />Change password</DropdownMenu.Item>
                         {['mysql', 'mariadb'].includes(service.provider) && <DropdownMenu.Item asChild className={menuItem}><a href={serverId?`/infrastructure/servers/${serverId}/database-browser?connection=${encodeURIComponent(service.connection_id)}`:"/mysql/"} target="_blank" rel="noreferrer"><ArrowUpRight className="h-3.5 w-3.5" />Open phpMyAdmin</a></DropdownMenu.Item>}
                         <DropdownMenu.Item asChild className={menuItem}><Link href={`${databaseHref(service.id)}?tab=backups`}><Database className="h-3.5 w-3.5" />Backups & details</Link></DropdownMenu.Item>
                       </DropdownMenu.Content>
@@ -363,9 +369,11 @@ export function StoragePanel({ projectId, projectName, projectType, role, onChan
                 {(mode === 'existing' || form.customCredentials) && (
                   <div className="grid gap-4 sm:grid-cols-2">
                     <label className="field-label sm:col-span-2">Username<input className="control-input" autoComplete="off" value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} placeholder={mode === 'new' ? 'Generated when blank' : ''} /></label>
-                    <label className="field-label">Password<input className="control-input" type="password" autoComplete="new-password" value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} /></label>
-                    <label className="field-label">Confirm password<input className="control-input" type="password" autoComplete="new-password" value={form.confirm} onChange={event => setForm({ ...form, confirm: event.target.value })} /></label>
-                    {mode === 'new' && <p className="text-xs text-muted-foreground sm:col-span-2">At least 16 characters.</p>}
+                    <SecretField label="Password" className={formSource === 'typed' ? undefined : 'sm:col-span-2'} value={form.password}
+                      rule={mode === 'new' ? DATABASE_PASSWORD_RULE : undefined} vaultPrefix={mode === 'existing' ? 'servers' : undefined} vaultPurpose="connect an existing database"
+                      onChange={(value, source) => { setFormSource(source); setForm({ ...form, password: value, confirm: source === 'typed' ? form.confirm : value }) }} />
+                    {formSource === 'typed' && <label className="field-label">Confirm password<input className="control-input" type="password" autoComplete="new-password" value={form.confirm} onChange={event => setForm({ ...form, confirm: event.target.value })} /></label>}
+                    {mode === 'new' && <p className="text-xs text-muted-foreground sm:col-span-2">At least 16 characters. Use the wand to generate one.</p>}
                   </div>
                 )}
               </div>
@@ -391,8 +399,9 @@ export function StoragePanel({ projectId, projectName, projectType, role, onChan
         <SheetContent className="w-full overflow-y-auto sm:max-w-md">
           <SheetHeader><SheetTitle>Change database password</SheetTitle><SheetDescription>{passwordFor?.database_name} · {passwordFor?.username}</SheetDescription></SheetHeader>
           <div className="mt-6 grid gap-4">
-            <label className="field-label">New password<input className="control-input" type="password" autoComplete="new-password" value={password.value} onChange={event => setPassword({ ...password, value: event.target.value })} /></label>
-            <label className="field-label">Confirm password<input className="control-input" type="password" autoComplete="new-password" value={password.confirm} onChange={event => setPassword({ ...password, confirm: event.target.value })} /></label>
+            <SecretField label="New password" value={password.value} rule={DATABASE_PASSWORD_RULE}
+              onChange={(value, source) => { setPasswordSource(source); setPassword({ value, confirm: source === 'typed' ? password.confirm : value }) }} />
+            {passwordSource === 'typed' && <label className="field-label">Confirm password<input className="control-input" type="password" autoComplete="new-password" value={password.confirm} onChange={event => setPassword({ ...password, confirm: event.target.value })} /></label>}
             <p className="text-xs text-muted-foreground">At least 16 characters. Synergy verifies it against the database{passwordFor?.shared_with?.length ? ` and updates ${passwordFor.shared_with.join(', ')} too` : ''}.</p>
             {notice?.tone === 'error' && <p role="alert" className="text-sm text-red-300">{notice.text}</p>}
             <Button onClick={() => void rotate()} disabled={busy || password.value.length < 16 || password.value !== password.confirm}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}Change password</Button>

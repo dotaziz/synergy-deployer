@@ -3,6 +3,16 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
+// Modules most tests do not care about, given a neutral stand-in unless a test mocks them itself.
+// vault-env: behaves like an application whose environment asks nothing of the vault.
+const DEFAULTS = {
+  '@/lib/vault-env': {
+    resolveVaultEnvironment: async () => null,
+    fillVaultEnvironment: (environment, files) => ({ environment, files }),
+    checkVaultMarkers: () => {},
+  },
+};
+
 // Isolated server-module tests: dependency mocks never reach production services.
 module.exports = function loadModule(file, mocks) {
   const source = fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8');
@@ -10,6 +20,7 @@ module.exports = function loadModule(file, mocks) {
   const module = { exports: {} };
   const requireMock = id => {
     if (id in mocks) return mocks[id];
+    if (id in DEFAULTS) return DEFAULTS[id];
     if (id.startsWith('@/')) throw new Error(`Unmocked production dependency: ${id}`);
     return require(id);
   };

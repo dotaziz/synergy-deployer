@@ -10,6 +10,7 @@ import { ProviderLogo, providerMeta } from './providers'
 import { Sheet,SheetContent,SheetHeader,SheetTitle,SheetDescription } from '@/components/ui/sheet'
 import { RemoteServices,type RequestedService } from '@/components/infrastructure/remote-services'
 import type { ManagedServer } from '@/lib/managed-server-types'
+import { SecretField } from '@/components/ui/secret-field'
 
 export type Engine = 'postgresql' | 'mysql' | 'mariadb' | 'mongodb' | 'sqlserver' | 'redis'
 
@@ -185,7 +186,7 @@ export function ServiceCatalog({ role, selectedConnectionId, onSelect }: {
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="field-label">Admin username<input className="control-input" autoComplete="off" value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} /></label>
-            <label className="field-label">Admin password<input className="control-input" type="password" autoComplete="new-password" value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} /></label>
+            <SecretField label="Admin password" value={form.password} onChange={password => setForm(current => ({ ...current, password }))} vaultPrefix="manager" vaultPurpose="connect a database server" />
             <label className="field-label">Connection database<input className="control-input" value={form.database} onChange={event=>setForm({...form,database:event.target.value})} placeholder="Provider default" /></label>
             {connectFor==='mongodb'&&<label className="field-label">Authentication database<input className="control-input" value={form.authSource} onChange={event=>setForm({...form,authSource:event.target.value})} placeholder="admin" /></label>}
           </div>

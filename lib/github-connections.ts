@@ -67,7 +67,10 @@ export function encryptToken(token: string) {
   return `v1:${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${encrypted.toString('base64url')}`
 }
 
-export function decryptToken(value: string) {
+export function decryptToken(stored: string) {
+  // A token copied into Synergy Vault is stored as "vault:<path>@<version>#<ciphertext>" (see vaultTag in
+  // secret-crypto.ts); the ciphertext after "#" is unchanged. Inline so this module keeps its own dependencies.
+  const value = stored.startsWith('vault:') && stored.includes('#') ? stored.slice(stored.indexOf('#') + 1) : stored
   const [version, ivValue, tagValue, encryptedValue] = value.split(':')
   if (version !== 'v1' || !ivValue || !tagValue || !encryptedValue) throw new Error('Unsupported GitHub token encryption format')
   const decipher = createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(ivValue, 'base64url'))

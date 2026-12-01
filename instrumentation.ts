@@ -121,6 +121,13 @@ async function initialize() {
       setTimeout(() => tick('Release storage cleanup', releaseCleanupTick), 90_000)
     } catch (err) { console.error('[System] Failed to start release cleanup:', err) }
 
+    // Copy Manager-held credentials into Synergy Vault when VAULT_ENABLED is true.
+    try {
+      const { vaultSyncTick } = await import('@/lib/vault-sync')
+      setInterval(() => tick('Vault sync', vaultSyncTick), 5 * 60_000)
+      setTimeout(() => tick('Vault sync', vaultSyncTick), 60_000)
+    } catch (err) { console.error('[System] Failed to start vault sync:', err) }
+
     // Memory is sampled every minute for the Memory page, its history and its warnings.
     try {
       const { remoteResourceTick } = await import('@/lib/remote-automation')

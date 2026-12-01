@@ -13,6 +13,8 @@ import { GitHubConnections } from '@/components/settings/github-connections'
 import { OtherConnections } from '@/components/settings/other-connections'
 import { ManagerUpdates } from '@/components/settings/manager-updates'
 import { EDITABLE_SETTINGS, MOVED_SETTINGS_SECTIONS, SETTINGS_SECTIONS, SECTION_FIELDS, settingsChanges, settingsForm, settingsSection, validateSettingsSection, type SettingsField, type SettingsForm, type SettingsSection } from '@/lib/settings-workspace'
+import { SecretField } from '@/components/ui/secret-field'
+import { MANAGER_LOGIN_RULE } from '@/lib/vault-policy'
 
 interface SessionUser { id: string; email: string; name: string; role: 'admin' | 'operator' | 'viewer' }
 interface UserRow { id: string; email: string; name: string; role: string; status: string; created_at: string; last_login_at: string | null }
@@ -58,8 +60,8 @@ function ChangePassword() {
   return <form onSubmit={submit} className="space-y-3">
     <h3 className="text-sm font-semibold">Change password</h3>
     <div className="grid max-w-xl gap-3 sm:grid-cols-2">
-      <input aria-label="Current password" type="password" autoComplete="current-password" className="control-input" placeholder="Current password" value={current} onChange={event => setCurrent(event.target.value)} required />
-      <input aria-label="New password" type="password" autoComplete="new-password" minLength={12} className="control-input" placeholder="New password (12+ characters)" value={next} onChange={event => setNext(event.target.value)} required />
+      <label className="field-label">Current password<input type="password" autoComplete="current-password" className="control-input" value={current} onChange={event => setCurrent(event.target.value)} required /></label>
+      <SecretField label="New password" value={next} onChange={value => setNext(value)} rule={MANAGER_LOGIN_RULE} placeholder="12+ characters" required />
     </div>
     {notice && <p role={notice.kind === 'error' ? 'alert' : 'status'} className={`text-sm ${notice.kind === 'error' ? 'text-red-400' : 'text-emerald-400'}`}>{notice.text}</p>}
     <Button type="submit" variant="outline" disabled={busy || !current || next.length < 12}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <LockKeyhole className="mr-2 h-4 w-4" />}Update password</Button>
@@ -124,7 +126,7 @@ function AccountAccess({ user }: { user: SessionUser | null }) {
         <div className="grid gap-3 sm:grid-cols-2">
           <input aria-label="Name" className="control-input" placeholder="Name" value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} required />
           <input aria-label="Email" type="email" className="control-input" placeholder="Email" value={draft.email} onChange={event => setDraft({ ...draft, email: event.target.value })} required />
-          <input aria-label="Temporary password" type="password" autoComplete="new-password" minLength={12} className="control-input" placeholder="Temporary password (12+ characters)" value={draft.password} onChange={event => setDraft({ ...draft, password: event.target.value })} required />
+          <SecretField label="Temporary password" value={draft.password} onChange={password => setDraft({ ...draft, password })} rule={MANAGER_LOGIN_RULE} placeholder="12+ characters" required />
           <select aria-label="Role" className="control-input" value={draft.role} onChange={event => setDraft({ ...draft, role: event.target.value })}>{Object.entries(roleNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
         </div>
         <div className="flex gap-2"><Button type="submit" size="sm" disabled={saving === 'add'}>{saving === 'add' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Create account</Button><Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>Cancel</Button></div>

@@ -43,7 +43,7 @@ export function ProjectServiceSheet({ open, onOpenChange, projectName, apps, app
   useEffect(() => {
     if (!open) return
     const preferred = eligible.find(app => app.component_role === 'backend') || eligible[0]
-    setServer(null); setOwner(preferred?.id || ''); setUsers([]); setName('primary'); setBackup(true); setError('')
+    setServer(null); setOwner(preferred?.id || ''); setUsers([]); setName(preferred && appsWithMainDatabase.includes(preferred.id) ? 'secondary' : 'primary'); setBackup(true); setError('')
     // Reset only when the sheet opens, not when the parent re-renders its app list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open,serverId])
@@ -89,7 +89,7 @@ export function ProjectServiceSheet({ open, onOpenChange, projectName, apps, app
             <p className="text-sm font-medium"><span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full border border-border font-mono text-[10px]">2</span>Which app owns it?</p>
             <p className="text-xs text-muted-foreground">The owner manages the password and backups. Usually the backend.</p>
             <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Owner">
-              {eligible.map(app => <ChoiceCard key={app.id} selected={owner === app.id} onSelect={() => { setOwner(app.id); setUsers(current => current.filter(id => id !== app.id)) }}
+              {eligible.map(app => <ChoiceCard key={app.id} selected={owner === app.id} onSelect={() => { setOwner(app.id); setUsers(current => current.filter(id => id !== app.id)); setName(current => ['primary', 'secondary'].includes(current) ? (appsWithMainDatabase.includes(app.id) ? 'secondary' : 'primary') : current) }}
                 icon={<FrameworkLogo type={app.project_type} className="h-5 w-5" />} title={app.name} description={roleLabels[app.component_role]} />)}
             </div>
             {!eligible.length && <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Add a backend app to this project first. Browser apps can&apos;t hold database credentials.</p>}

@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Switch } from '@/components/ui/switch'
 import { CloudflareTokenGuide } from '@/components/cloudflare-token-guide'
 import { LanAccessFields } from '@/components/app/lan-access-fields'
+import { SecretField } from '@/components/ui/secret-field'
 
 interface User { id: string; name: string; role: string }
 interface Project { id: string; name: string; environment: string; port: number | null }
@@ -79,10 +80,11 @@ export function DomainsWorkspace({serverId}:{serverId?:string}) {
         <form className="mt-6 grid gap-4" onSubmit={event=>{event.preventDefault();if(busy!=='connection')void addConnection()}}>
           <CloudflareTokenGuide />
           <label className="grid gap-2 text-sm">Connection name<input required className={inputClass} value={connectionForm.name} onChange={e=>setConnectionForm({...connectionForm,name:e.target.value})} placeholder="Production Cloudflare"/></label>
-          <label className="grid gap-2 text-sm">Scoped API token
-            <input required className={inputClass} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby="cloudflare-token-hint" value={connectionForm.token} onChange={e=>setConnectionForm({...connectionForm,token:e.target.value})}/>
+          <div className="grid gap-2 text-sm">
+            <SecretField label="Scoped API token" required className="grid gap-2 text-sm" inputClassName={inputClass} value={connectionForm.token} onChange={token=>setConnectionForm({...connectionForm,token})}
+              vaultPrefix="integrations" vaultPurpose="connect Cloudflare" describedBy="cloudflare-token-hint" />
             <span id="cloudflare-token-hint" className="text-xs text-muted-foreground">Paste only the token value, without Bearer, quotes, or a curl command.</span>
-          </label>
+          </div>
           {connectionError&&<p role="alert" className="break-words text-sm text-destructive">{connectionError}</p>}
           <Button type="submit" disabled={busy==='connection'||!connectionForm.name.trim()||!connectionForm.token.trim()}>{busy==='connection'?<Loader2 className="mr-2 h-4 w-4 animate-spin"/>:<Cloud className="mr-2 h-4 w-4"/>}Verify and connect</Button>
         </form>

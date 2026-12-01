@@ -31,6 +31,7 @@
     "@sigstore/protobuf-specs": "0.5.2",
     "@sigstore/tuf": "4.0.2",
     "@sigstore/verify": "3.1.1",
+    "@synergyafriq/vault": "^0.1.1",
     "bcrypt": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.0",
@@ -76,5 +77,11 @@
     "@azure/identity": {
       "@azure/msal-node": "7.1.0"
     }
+  },
+  "allowScripts": {
+    "bcrypt@6.0.0": true,
+    "cpu-features@0.0.10": true,
+    "ssh2@1.17.0": true,
+    "unrs-resolver@1.11.1": true
   }
 }

@@ -7,6 +7,7 @@ import { AppShell } from '@/components/layout/app-shell'
 import { scopedInfrastructureFetch, type InfrastructureScope } from '@/lib/infrastructure-client'
 import type { Diagnosis } from '@/lib/ai-operations-policy'
 import type { UptimeReport } from '@/scripts/uptime-history.cjs'
+import { SecretField } from '@/components/ui/secret-field'
 
 type Settings = { enabled: boolean; configured: boolean; model: string; recoveryEnabled: boolean }
 type Review = { id: string; projectName: string; expiresAt: string; action: string; impact: string; verification: string; rollback: string }
@@ -141,7 +142,7 @@ export function OperationsWorkspace({ serverId, onWorkspaceHashChange }: Infrast
         {data.role === 'admin' && <details className={panel}><summary className="cursor-pointer font-semibold">AI connection and recovery controls</summary><form className="mt-4 space-y-4" onSubmit={e => { e.preventDefault(); void post('settings', { enabled, recoveryEnabled, model, ...(apiKey ? { apiKey } : {}), removeKey }) }}>
           <p className="text-sm text-muted-foreground">OpenAI is optional. Local diagnosis, database assistance, reviewed recovery and uptime tracking work without a model connection.</p>
           <div className="grid gap-4 sm:grid-cols-2"><label className="space-y-2 text-sm"><span>API model ID</span><input className={input} value={model} onChange={e => setModel(e.target.value)} maxLength={100} placeholder="Enter a model available to your API project" /></label>
-            <label className="space-y-2 text-sm"><span>OpenAI API key {data.settings.configured ? '(stored securely)' : ''}</span><input className={input} type="password" autoComplete="new-password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={data.settings.configured ? 'Leave blank to retain the saved key' : 'Enter your project API key'} /></label></div>
+            <SecretField label={`OpenAI API key ${data.settings.configured ? '(stored securely)' : ''}`} className="space-y-2 text-sm" inputClassName={input} value={apiKey} onChange={value => setApiKey(value)} placeholder={data.settings.configured ? 'Leave blank to retain the saved key' : 'Enter your project API key'} vaultPrefix="integrations" vaultPurpose="connect AI diagnosis" /></div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />Enable AI analysis on request using anonymized monitoring metrics</label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={recoveryEnabled} onChange={e => setRecoveryEnabled(e.target.checked)} />Allow new reviewed application recovery</label>
           {data.settings.configured && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={removeKey} onChange={e => { setRemoveKey(e.target.checked); if (e.target.checked) setEnabled(false) }} />Remove the saved API key</label>}

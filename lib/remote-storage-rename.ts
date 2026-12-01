@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import type {PoolClient} from 'pg'
 import {ApiError} from './api'
 import {query} from './db'
-import {decryptSecret} from './secret-crypto'
+import {decryptSecret,untagged,untaggedRow} from './secret-crypto'
 import {uuid} from './managed-servers'
 import {ensureRemoteStorage,remoteStorageService,syncRemotePrimaryMetadata} from './remote-storage'
 import {admitResource,enqueueResource,resourceTransaction} from './remote-resources'
@@ -20,7 +20,7 @@ async function plan(client:PoolClient,serverId:string,id:string){
     settings.push(...linked.filter(s=>s.app_id===app.id).map(s=>`Manager Storage: ${s.env_prefix}`))
     return settings.length?[{projectId:app.id,name:app.name,environment:app.environment_name,settings}]:[]
   })
-  const review=createHash('sha256').update(JSON.stringify({serverId,item,linked,apps,files:all.filter(a=>apps.some(p=>p.projectId===a.id)).map(a=>[a.id,a.env_ciphertext,a.env_files_ciphertext])})).digest('hex')
+  const review=createHash('sha256').update(JSON.stringify({serverId,item:untaggedRow(item),linked:linked.map(untaggedRow),apps,files:all.filter(a=>apps.some(p=>p.projectId===a.id)).map(a=>[a.id,untagged(a.env_ciphertext),a.env_files_ciphertext])})).digest('hex')
   return{item,apps,linked,review}
 }
 function payload(item:Record<string,any>){return{connection:{provider:item.provider,host:item.host,port:item.port,database:item.database_name,username:item.username,password:decryptSecret(item.password_ciphertext),tls:item.tls_enabled},administrator:{provider:item.provider,host:item.host,port:item.port,database:'postgres',username:item.administrator,password:decryptSecret(item.administrator_ciphertext),tls:item.tls_enabled}}}

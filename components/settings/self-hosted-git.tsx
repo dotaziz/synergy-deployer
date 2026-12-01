@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { SecretField } from '@/components/ui/secret-field'
 
 interface Connection { id: string; name: string; provider: string; base_url: string; ca_pem?: string; account_login: string; project_count: number; last_error?: string; token_last_four: string }
 const empty = { name: '', provider: 'gitlab', baseUrl: '', token: '', caPem: '' }
@@ -39,7 +40,7 @@ export function SelfHostedGit({ isAdmin }: { isAdmin: boolean }) {
       <div className="grid gap-3 sm:grid-cols-2"><label className="field-label">Connection name<input required maxLength={80} className="control-input" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
         <label className="field-label">Provider<select disabled={!!editing} className="control-input" value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value })}><option value="gitlab">GitLab</option><option value="gitea">Gitea</option></select></label></div>
       <label className="field-label">Server address<input required disabled={!!editing} type="url" className="control-input" placeholder="https://git.institution.edu" value={form.baseUrl} onChange={event => setForm({ ...form, baseUrl: event.target.value })} /></label>
-      <label className="field-label">{editing ? 'Replacement access token (leave blank to keep)' : 'Access token'}<input required={!editing} type="password" autoComplete="new-password" className="control-input" value={form.token} onChange={event => setForm({ ...form, token: event.target.value })} /></label>
+      <SecretField label={editing ? 'Replacement access token (leave blank to keep)' : 'Access token'} required={!editing} value={form.token} onChange={token => setForm({ ...form, token })} vaultPrefix="integrations" vaultPurpose="connect a Git provider" />
       <p className="text-xs text-muted-foreground">{form.provider === 'gitlab' ? 'Use a GitLab personal access token with read_api and read_repository. Automatic webhook setup needs api and a Maintainer role; promotion needs write_repository.' : 'Use a Gitea access token with read:user and repository access. Automatic webhook setup and promotion need repository write access.'} Use an account authorized for the repositories you intend to deploy.</p>
       <label className="field-label">Institutional CA certificates (optional)<textarea rows={4} className="control-input font-mono text-xs" placeholder="-----BEGIN CERTIFICATE-----" value={form.caPem} onChange={event => setForm({ ...form, caPem: event.target.value })} /></label>
       <p className="text-xs text-muted-foreground">Paste public CA certificates if the Git server uses an institutional certificate. Tokens are encrypted on the deployer and remain available after a restart.</p>
