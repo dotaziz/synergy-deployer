@@ -72,6 +72,8 @@ if [ -f "$root/manager-ca.crt" ]; then ca="NODE_EXTRA_CA_CERTS=$root/manager-ca.
 echo '[setup] Enrolling with Manager'
 # The one-time token is read from an account-protected file, never command arguments.
 trap 'rm -f -- "$root/enrollment.json"' EXIT
+# The SSH user's home (e.g. /root) is unreadable to manager-agent; Node fails resolving packages from it.
+cd -- "$root"
 runuser -u manager-agent -- env "PATH=$PATH" ${ca:+"$ca"} "$TOOL_node" "$root/manager-agent.cjs" check-tools --root "$root"
 runuser -u manager-agent -- env "PATH=$PATH" ${ca:+"$ca"} "$TOOL_node" "$root/manager-agent.cjs" enroll --root "$root" --enrollment-file "$root/enrollment.json"
 cat > /etc/systemd/system/manager-agent.service <<'UNIT'

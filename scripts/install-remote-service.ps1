@@ -1,4 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$PlanFile)
+# Manager passes a path relative to the SSH home folder; later steps need it absolute.
+$PlanFile=(Resolve-Path -LiteralPath $PlanFile).ProviderPath
 $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
 $env:PSModulePath=(Join-Path $PSHOME 'Modules')+';'+$env:PSModulePath
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12

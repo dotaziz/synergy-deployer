@@ -55,6 +55,19 @@ export function sshTarget(body: Record<string, unknown>): SshTarget {
 export const fingerprint = (key: Buffer) => 'SHA256:' + createHash('sha256').update(key).digest('base64').replace(/=+$/, '')
 const psQuote = (value: string) => "'" + value.replace(/'/g, "''") + "'"
 const shQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
+/**
+ * Runs a staged PowerShell file with -File. Windows OpenSSH starts sessions in the user's home folder (the
+ * same folder SFTP calls "."), so the generated folder is passed as a relative path of safe characters and
+ * no part of the user's home path reaches the remote shell, whatever it contains. -File, rather than
+ * "& script" inside -EncodedCommand, also stops a child (such as the Windows Store python.exe alias) from
+ * consuming the SSH stdin, which silently ended the encoded command mid-script.
+ */
+export function powershellFile(folder: string, file: string, args = '') {
+  const relative = `${path.posix.basename(folder.replace(/\\/g, '/'))}\\${file}`
+  if (!/^[A-Za-z0-9._-]+\\[A-Za-z0-9._-]+$/.test(relative)) throw new Error('Unsafe staged script path')
+  return `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${relative}"${args ? ' ' + args : ''}`
+}
+
 export const powershell = (script: string) => 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + Buffer.from(script, 'utf16le').toString('base64')
 
 export async function probeSsh(target: SshTarget) {
@@ -193,7 +206,7 @@ export async function inspectConnection(connection: Client, platform: string, pa
     await sshExec(connection,powershell(`$p=${psQuote(native)}; $a=[Security.Principal.WindowsIdentity]::GetCurrent().Name; & icacls.exe $p /inheritance:r /grant:r ($a+':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'; if($LASTEXITCODE -ne 0){exit 1}`))
     file = path.posix.join(folder,name)
     await writeRemote(sftp,file,source.replace('__MANAGER_PATHS__',() => JSON.stringify(paths).replace(/'/g,"''")))
-    return parseServerInventory(await sshExec(connection,powershell(`& ${psQuote(native+'\\'+name)}`),'',120000),platform)
+    return parseServerInventory(await sshExec(connection,powershellFile(folder,name),'',120000),platform)
   } finally {
     if (file) await bounded(new Promise<void>(resolve => sftp.unlink(file,() => resolve()))).catch(()=>{})
     if (folder) await bounded(new Promise<void>(resolve => sftp.rmdir(folder,() => resolve()))).catch(()=>{})
@@ -308,7 +321,7 @@ export async function setupServerSsh(serverId: string, body: Record<string, unkn
     if (server.platform === 'win32') await write('downloads.json',JSON.stringify(downloads))
     else await write('downloads.env',Object.entries({NODE_URL:downloads.node?.url || '',NODE_SHA:downloads.node?.sha256 || '',CADDY_URL:downloads.caddy?.url || '',CADDY_SHA:downloads.caddy?.sha256 || '',PM2_VERSION:downloads.pm2Version || '',INSTALL_GIT:installs.includes('git') ? '1' : '0',...Object.fromEntries(Object.entries(reuse).map(([id,p]) => ['TOOL_'+id,p]))}).map(([key,value])=>`${key}=${shQuote(value)}`).join('\n'))
     await audit(userId,'server.ssh.setup.start',serverId,{host:target.host,port:target.port,username:target.username,fingerprint:body.fingerprint})
-    const command = server.platform === 'win32' ? powershell(`& ${psQuote(windowsStage+'\\'+installer)}`) : `${privileged ? '' : sudo.prefix}/bin/bash ${shQuote(stage+'/'+installer)}`
+    const command = server.platform === 'win32' ? powershellFile(stage,installer) : `${privileged ? '' : sudo.prefix}/bin/bash ${shQuote(stage+'/'+installer)}`
     await sshExec(connection,command,server.platform === 'linux' && !privileged ? sudo.input : '',20*60*1000,safeLog)
     let online = false
     // A cold Windows service can spend up to 45 seconds collecting its first

@@ -18,6 +18,13 @@ for id in node git caddy pm2 psql pg_dump pg_restore mysql mariadb go php python
   cmd="$id"; [ "$id" != python ] || cmd=python3; [ "$id" != redis ] || cmd=redis-cli
   found="$(command -v "$cmd" || true)"; [ -z "$found" ] || candidates+=("$found")
   shopt -s nullglob
+  # Tools an earlier setup installed for the agent itself (bootstrap-remote-agent.sh), so reconnecting
+  # a server reuses them instead of installing them again.
+  case "$id" in
+    node) candidates+=(/var/lib/manager-agent/tools/node/bin/node);;
+    caddy) candidates+=(/var/lib/manager-agent/tools/caddy/caddy);;
+    pm2) candidates+=(/var/lib/manager-agent/tools/node_modules/pm2/bin/pm2);;
+  esac
   case "$id" in
     psql|pg_dump|pg_restore) candidates+=(/usr/lib/postgresql/*/bin/"$id" /usr/pgsql-*/bin/"$id" /opt/postgresql/*/bin/"$id");;
     mysql|mariadb) candidates+=(/usr/bin/"$id" /usr/local/mysql/bin/"$id" /opt/mysql/bin/"$id");;

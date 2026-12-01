@@ -6,7 +6,7 @@ import { audit } from './audit'
 import { db, query } from './db'
 import { ensureManagedServers, uuid } from './managed-servers'
 import { encryptSecret, decryptSecret } from './secret-crypto'
-import { credentialSecrets, sshTarget, sshCredentials, connectSsh, inspectConnection, sftpSession, writeRemote, powershell, sshExec, sudoCommand } from './server-ssh'
+import { credentialSecrets, sshTarget, sshCredentials, connectSsh, inspectConnection, sftpSession, writeRemote, powershellFile, powershell, sshExec, sudoCommand } from './server-ssh'
 import { servicePlan, verifyServicePlan, SERVICES } from '@/scripts/remote-service-policy.cjs'
 import { redact, SERVICE_TOOLS_CAPABILITY } from '@/scripts/manager-agent.cjs'
 import { remoteRuntimeAsset } from './remote-runtime-catalog'
@@ -112,7 +112,7 @@ export async function installRemoteService(id:string,body:Record<string,unknown>
     const driverArchive=databaseUpdate||['mongodb','sqlserver','redis'].includes(selection.service)&&selection.mode==='install'?await (await import('../scripts/agent-postgres-runtime.cjs')).packagePostgresRuntime(process.cwd(),[driverName]):undefined
     await writeRemote(sftp,stage+'/plan.json',JSON.stringify({...selection,serverId:id,operationId,downloads,databasePassword:selection.mode==='install'?secret:undefined,databaseCredential:databaseUpdate?databaseCredential:undefined,driverArchive}))
     if(row.platform==='linux'){const asset=(downloads as {privilegedNode:{url:string;sha256:string}}).privilegedNode;await writeRemote(sftp,stage+'/privileged-node.env','NODE_URL='+sh(asset.url)+'\nNODE_SHA='+sh(asset.sha256)+'\n')}
-    const command=row.platform==='win32'?powershell(`& ${ps(native+'\\'+script)} -PlanFile ${ps(native+'\\plan.json')}; exit $LASTEXITCODE`):`${inventory.privileged?'':sudo.prefix}/bin/bash ${sh(stage+'/bootstrap-remote-service.sh')} ${sh(stage)} ${sh(operationId)} ${sh(selection.service)}`
+    const command=row.platform==='win32'?powershellFile(stage,script,`-PlanFile "${path.posix.basename(stage)}\\plan.json"`):`${inventory.privileged?'':sudo.prefix}/bin/bash ${sh(stage+'/bootstrap-remote-service.sh')} ${sh(stage)} ${sh(operationId)} ${sh(selection.service)}`
     try{await sshExec(connection,command,row.platform==='linux'&&!inventory.privileged?sudo.input:'',1200000,add)}catch(error){add('\n'+(error as Error).message)}
     const receipt=JSON.parse(await readRemote(sftp,stage+'/result.json'))
     if(!['success','failed','interrupted'].includes(receipt.status))throw new Error('Installation has not reported completion. Recover its status before running more work.')

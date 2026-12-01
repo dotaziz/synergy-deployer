@@ -13,7 +13,7 @@ const { randomBytes, X509Certificate, createHash } = require('node:crypto');
 const { rootCertificates } = require('node:tls');
 const { createInterface } = require('node:readline/promises');
 const PROTOCOL_VERSION = 1;
-const AGENT_VERSION = '1.9.2';
+const AGENT_VERSION = '1.9.3';
 const LAN_CAPABILITY = 'lan-ip-v1';
 const resources = require('./manager-agent-resources.cjs');
 const { probeHttp, validateHealthProfile } = require('./http-health.cjs');
@@ -304,7 +304,7 @@ function run(file, args = [], options = {}) {
       stdio: [options.input === undefined ? 'ignore' : 'pipe','pipe','pipe'] });
     if (child.stdin) { child.stdin.on('error', () => {}); child.stdin.end(options.input); }
     const emit = text => { output = (output + text).slice(-262144); options.log?.(text); };
-    const stdout = streamRedactor(options.secrets || [], emit), stderr = streamRedactor(options.secrets || [], text=>{if(!options.stdoutOnly)emit(text);else options.log?.(text);});
+    const stdout = streamRedactor(options.secrets || [], emit), stderr = streamRedactor(options.secrets || [], text=>{if(!options.stdoutOnly)emit(text);else (options.stderrLog||options.log)?.(text);});
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', chunk => stdout.write(chunk)); child.stderr.on('data', chunk => stderr.write(chunk));
     const kill = () => {
@@ -690,7 +690,9 @@ async function deploy(root, job, journal, tools, persist, log, dependencies = {}
   const appEnv = {...app.environment,...(job.payload.project_type==='go'?{APP_PORT:String(app.port)}:{}),PORT:String(app.port),HOST:'127.0.0.1',HOSTNAME:'127.0.0.1',NODE_ENV:'production'};
   const env = {...baseEnv(),...appEnv,BRANCH:app.branch,...await runtimeEnvironment(root,app.runtime_versions)};
   await writeEnv(release,job.payload.environmentFiles?{...job.payload.managedEnvironment,...(job.payload.project_type==='go'?{APP_PORT:String(app.port)}:{}),PORT:String(app.port),HOST:'127.0.0.1',HOSTNAME:'127.0.0.1',NODE_ENV:'production'}:appEnv,job.payload.environmentFiles);
-  const inspectAudit=(cmd)=>command(cmd,[],{cwd:release,env,shell:true,timeout:180000,secrets,returnResult:true});
+  // The report is JSON on stdout; npm writes notices (e.g. "new version available") to stderr, which would corrupt it.
+  // stderr still goes to the deploy log so audit errors (network, lockfile mismatch) remain visible.
+  const inspectAudit=(cmd)=>command(cmd,[],{cwd:release,env,shell:true,timeout:180000,secrets,returnResult:true,stdoutOnly:true,stderrLog:log});
   const security=async(final)=>{
     const exists=async name=>!!await fs.stat(path.join(release,name)).catch(()=>null),manifest=await exists('package.json'),lock=await exists('package-lock.json')||await exists('npm-shrinkwrap.json');
     if(!final&&(!manifest||!lock))return;

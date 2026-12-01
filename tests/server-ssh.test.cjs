@@ -172,3 +172,13 @@ test('Windows and Linux inventories preserve exact paths and distinguish clients
   assert.equal(linux.tools.psql[0].path,"/opt/Database's Tools/psql");assert.equal(linux.privileged,false);assert.equal(linux.services[0].name,'postgresql.service');
   assert.throws(()=>ssh.parseServerInventory(line('meta','Darwin','arm64','0'),'linux'),/unsupported operating system/);
 });
+
+test('Windows scripts run by a relative path that no remote shell can expand', () => {
+  const command = ssh.powershellFile('/C:/Users/100% $team`x/manager-inspect-3f2a9c1e-1111-2222-3333-444455556666', 'inspect-remote-server.ps1')
+  assert.equal(command, 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "manager-inspect-3f2a9c1e-1111-2222-3333-444455556666\\inspect-remote-server.ps1"')
+  assert.ok(!/[%$`]/.test(command), 'nothing from the home path reaches the command line')
+  assert.match(ssh.powershellFile('C:\\Users\\a\\manager-service-1', 'install-remote-service.ps1', '-PlanFile "manager-service-1\\plan.json"'), /-File "manager-service-1\\install-remote-service\.ps1" -PlanFile/)
+  assert.throws(() => ssh.powershellFile('/C:/Users/a/bad folder', 'x.ps1'), /Unsafe/)
+  assert.throws(() => ssh.powershellFile('/C:/Users/a/ok', 'x&y.ps1'), /Unsafe/)
+})
+
