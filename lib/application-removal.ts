@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg'
 import { ApiError } from '@/lib/api'
 import { db, query } from '@/lib/db'
 import { ensureManagedServers, uuid } from '@/lib/managed-servers'
-import { encryptSecret } from '@/lib/secret-crypto'
+import { encryptSecret, untaggedRow } from '@/lib/secret-crypto'
 import type { ApplicationRemovalReview } from './application-removal-types'
 
 export const APPLICATION_CONTROL_CAPABILITY = 'application-control-v1'
@@ -86,7 +86,10 @@ async function snapshot(client: PoolClient, serverId: string | null, appId: stri
   const application = { id: appId, name: app.name, environment: app.environment_name || app.environment || 'production', serverId }
   const review = { application, domains: [...new Set([app.hostname || app.url,...domains.map(d => d.hostname)].filter((x): x is string => !!x && !x.endsWith('.invalid')))], related, queuedJobs: jobs.filter(j => j.status === 'queued').length, requiresAgent, blockers }
   const record = { app, domains, connections, databases, migrations, schedules, backups, serviceBackups }
-  const reviewToken = createHash('sha256').update(JSON.stringify({record, related, jobs:jobs.map(j => [j.id,j.status])})).digest('hex')
+  // The background vault sync tags stored ciphertexts without changing them; hash without the tags so a sync
+  // between review and confirmation does not invalidate the review.
+  const hashed = Object.fromEntries(Object.entries(record).map(([key, value]) => [key, Array.isArray(value) ? value.map(row => row && typeof row === 'object' ? untaggedRow(row) : row) : value && typeof value === 'object' ? untaggedRow(value) : value]))
+  const reviewToken = createHash('sha256').update(JSON.stringify({record: hashed, related, jobs:jobs.map(j => [j.id,j.status])})).digest('hex')
   return { review: {...review,reviewToken} as ApplicationRemovalReview, record }
 }
 export function reviewApplicationRemoval(serverId: string | null, appId: string) {

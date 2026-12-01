@@ -236,7 +236,9 @@ export async function saveRemoteApp(serverId: string, appId: string | null, body
       const previous = (await client.query('select env_ciphertext,env_names from remote_apps where id=$1 and server_id=$2', [appId, serverId])).rows[0]
       if (!previous) throw new ApiError('App not found', 404)
       envCipher = previous.env_ciphertext; envNames = previous.env_names
-    } else { checkVaultMarkers(app.environment); envCipher = encryptSecret(JSON.stringify(app.environment)); envNames = Object.keys(app.environment).sort() }
+    } else {
+      const projectType = appId ? (await client.query('select project_type from remote_apps where id=$1 and server_id=$2', [appId, serverId])).rows[0]?.project_type : typeof body.project_type === 'string' ? body.project_type : null
+      checkVaultMarkers(app.environment, undefined, projectType); envCipher = encryptSecret(JSON.stringify(app.environment)); envNames = Object.keys(app.environment).sort() }
     const values = [serverId,app.name,app.repo_url,app.branch,app.install_cmd,app.build_cmd,app.start_cmd,app.port,app.health_path,
       app.access_mode,app.hostname,app.ip_address,app.ip_port,connectionId,envCipher,envNames]
     const result = appId ? await client.query(`update remote_apps set name=$2,repo_url=$3,branch=$4,install_cmd=$5,build_cmd=$6,start_cmd=$7,
@@ -279,7 +281,7 @@ export async function queueRemoteDeploy(serverId: string, appId: string, userId:
   // A failure is raised only where the environment is used, so a repeated webhook delivery of a commit that
   // is already deployed or queued is still answered while the vault is unreachable.
   const vaultFill = await Promise.resolve().then(() => resolveVaultEnvironment({ id: appId, name: before.name, environment_name: before.environment_name, project_type: before.project_type },
-    JSON.parse(decryptSecret(before.env_ciphertext)), before.env_files_ciphertext ? JSON.parse(decryptSecret(before.env_files_ciphertext)) : undefined, `deploy ${before.name}`))
+    JSON.parse(decryptSecret(before.env_ciphertext)), `deploy ${before.name}`))
     .then(fill => ({ fill }), (error: unknown) => ({ fill: null, error }))
   const client = await db.connect()
   let jobId = ''

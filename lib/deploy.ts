@@ -1,5 +1,5 @@
 import { query } from '@/lib/db'
-import { resolveVaultEnvironment } from '@/lib/vault-env'
+import { projectVaultEnv } from '@/lib/project-vault-env'
 import { runCommand } from '@/lib/exec'
 import { prepareGitAccess, gitEnvironment, gitCommand } from '@/lib/git-access'
 import { existsSync, readFileSync } from 'fs'
@@ -65,21 +65,6 @@ function loadProjectEnvFile(rootPath: string, projectType?: ProjectType | null):
     }
   }
   return merged
-}
-
-/**
- * Values the project's .env files ask the vault for (vault:generate, vault:provided, vault:<path>; see
- * vault-env.ts), by name. They reach builds and PM2 as environment variables, which apps read ahead of
- * their .env files (Next.js, dotenv, Laravel), so the secrets never touch the disk. Empty, without any
- * vault call, when the files ask for nothing.
- */
-export async function projectVaultEnv(projectId: string, rootPath: string, projectType: ProjectType | null | undefined, purpose: string): Promise<Record<string, string>> {
-  const fileEnv = loadProjectEnvFile(rootPath, projectType)
-  if (!Object.values(fileEnv).some(value => value.startsWith('vault:'))) return {}
-  const row = (await query<{ name: string; environment: string | null }>('select name, environment from projects where id=$1', [projectId])).rows[0]
-  if (!row) throw new Error('Application not found')
-  const fill = await resolveVaultEnvironment({ id: projectId, name: row.name, environment_name: row.environment, project_type: projectType }, fileEnv, undefined, `${purpose} ${row.name}`)
-  return fill?.values ?? {}
 }
 
 export interface DeployProject {

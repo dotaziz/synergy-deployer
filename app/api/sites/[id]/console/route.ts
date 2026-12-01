@@ -10,6 +10,7 @@ import { ApiError, jsonError } from '@/lib/api'
 import { runCommand } from '@/lib/exec'
 import { validateConsoleCommand, projectQuickCommands, readProjectEnvironment, resolveConsoleWorkingDirectory, prepareConsoleCommand } from '@/lib/project-console'
 import { projectRuntimeEnvironment } from '@/lib/runtimes'
+import { projectVaultEnv } from '@/lib/project-vault-env'
 import { getProjectDatabaseEnv } from '@/lib/project-databases'
 import { getProjectDataServiceEnv } from '@/lib/data-services'
 import { acquireProjectOperation } from '@/lib/project-operation'
@@ -65,7 +66,11 @@ export async function POST(request: Request, context: Context) {
     }
     release = await acquireProjectOperation(id)
     const git = await prepareConsoleGit(command, { root_path: app.root_path, repo_url: app.repo_url, github_connection_id: app.github_connection_id })
-    const env = git ? git.env : { ...await readProjectEnvironment(app.root_path, app.project_type), ...await getProjectDatabaseEnv(id), ...await getProjectDataServiceEnv(id), ...projectRuntimeEnvironment(app.runtime_versions), PORT: String(app.port), APP_PORT: String(app.port), FORCE_COLOR: '0', NO_COLOR: '1', NODE_ENV: 'development' }
+    // The console stays usable when the vault cannot supply a value (it may be how someone fixes the app):
+    // the command runs without those values and the output says why.
+    let vaultWarning = ''
+    const vaultEnv = git ? {} : await projectVaultEnv(id, app.root_path, app.project_type, 'console').catch(error => { vaultWarning = error instanceof Error ? error.message : 'The vault could not be read'; return {} })
+    const env = git ? git.env : { ...await readProjectEnvironment(app.root_path, app.project_type), ...vaultEnv, ...await getProjectDatabaseEnv(id), ...await getProjectDataServiceEnv(id), ...projectRuntimeEnvironment(app.runtime_versions), PORT: String(app.port), APP_PORT: String(app.port), FORCE_COLOR: '0', NO_COLOR: '1', NODE_ENV: 'development' }
     await query(`insert into audit_logs(user_id,action,resource,details) values($1,'project.console',$2,$3)`, [user?.id, `project:${id}`, JSON.stringify({ executable: command.split(/\s+/)[0] })])
     const abort = new AbortController()
     const onAbort = () => abort.abort()
@@ -78,6 +83,7 @@ export async function POST(request: Request, context: Context) {
       start(controller) {
         const write = (text: string) => { try { controller.enqueue(encoder.encode(text)) } catch { /* Client disconnected. */ } }
         if (git?.authenticated) write('[git] Using the application’s saved Git connection\n')
+        if (vaultWarning) write(`[vault] ${vaultWarning} Running without the values the environment takes from the vault.\n`)
         void runCommand(git?.command || prepareConsoleCommand(command), workingDirectory, 900000, write, env, false, { signal: abort.signal, heartbeatMs: 30000, redact: git?.secrets })
           .then(result => {
             if (git && result.code !== 0) write(consoleGitFailureHint(result.output))

@@ -142,7 +142,7 @@ export class MemoryVault implements VaultClient {
       if (!this.versions.has(key)) {
         if (kind === 'provided') { missing.push(key); continue }
         const options = typeof entry === 'string' ? {} : entry
-        await this.put(key, kind === 'key' ? randomBytes(options.bytes ?? 32).toString('base64url') : generatePassword({ minLength: 12, length: options.length ?? 32, symbols: options.symbols }), purpose)
+        await this.put(key, kind === 'key' ? randomBytes(options.bytes ?? 32).toString('base64url') : generatePassword({ minLength: 12, length: options.length ?? 32, symbols: options.symbols }), purpose, { labels: options.labels })
         generated.push(name)
       }
       const { value, version } = await this.get(key, purpose)

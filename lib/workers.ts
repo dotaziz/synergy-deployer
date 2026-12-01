@@ -5,6 +5,7 @@ import { runCommand } from '@/lib/exec'
 import { ensureAutomationSchema } from '@/lib/automation-schema'
 import { ApiError } from '@/lib/api'
 import { projectRuntimeEnvironment } from '@/lib/runtimes'
+import { projectVaultEnv } from '@/lib/project-vault-env'
 
 export interface WorkerRecord {
   id: string
@@ -71,12 +72,15 @@ export async function controlWorker(worker: WorkerRecord, action: 'start' | 'sto
   validatePm2Name(worker.pm2_name)
   if (action !== 'stop') await validateWorkingDirectory(worker.working_directory)
 
-  const { rows: projects } = await query<{ runtime_versions: Record<string, string> }>(
-    'select runtime_versions from projects where lower(root_path)=lower($1) order by environment asc limit 1',
+  const { rows: projects } = await query<{ id: string; project_type: string | null; runtime_versions: Record<string, string> }>(
+    'select id, project_type, runtime_versions from projects where lower(root_path)=lower($1) order by environment asc limit 1',
     [worker.working_directory]
   )
   const env = {
     ...(projects[0] ? projectRuntimeEnvironment(projects[0].runtime_versions) : {}),
+    // Workers read the app's .env files themselves; values the files take from the vault are passed here,
+    // and environment variables win over .env files.
+    ...(projects[0] && action !== 'stop' ? await projectVaultEnv(projects[0].id, worker.working_directory, projects[0].project_type, 'worker') : {}),
     MANAGER_WORKER_CMD: worker.command,
     MANAGER_WORKER_CWD: worker.working_directory,
   }

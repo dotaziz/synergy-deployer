@@ -11,6 +11,7 @@ const DEFAULTS = {
     fillVaultEnvironment: (environment, files) => ({ environment, files }),
     checkVaultMarkers: () => {},
   },
+  '@/lib/project-vault-env': { projectVaultEnv: async () => ({}) },
 };
 
 // Isolated server-module tests: dependency mocks never reach production services.

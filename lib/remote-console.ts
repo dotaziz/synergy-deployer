@@ -33,7 +33,7 @@ export async function queueRemoteConsole(serverId: string, appId: string | null,
   type Stored={name:string;environment_name:string|null;env_ciphertext:string;env_files_ciphertext:string|null;project_type:string|null}
   const files=(app:Stored)=>app.env_files_ciphertext?JSON.parse(decryptSecret(app.env_files_ciphertext)):undefined
   const consoleApp=appId&&kind==='console'?(await query<Stored>('select name,environment_name,env_ciphertext,env_files_ciphertext,project_type from remote_apps where id=$1 and server_id=$2',[appId,serverId])).rows[0]:undefined
-  const vaultFill:VaultFill|null=consoleApp?await resolveVaultEnvironment({id:appId!,name:consoleApp.name,environment_name:consoleApp.environment_name,project_type:consoleApp.project_type},JSON.parse(decryptSecret(consoleApp.env_ciphertext)),files(consoleApp),`console for ${consoleApp.name}`):null
+  const vaultFill:VaultFill|null=consoleApp?await resolveVaultEnvironment({id:appId!,name:consoleApp.name,environment_name:consoleApp.environment_name,project_type:consoleApp.project_type},JSON.parse(decryptSecret(consoleApp.env_ciphertext)),`console for ${consoleApp.name}`):null
   const client=await db.connect()
   let id:string
   try {
