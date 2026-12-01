@@ -1,0 +1,28 @@
+name: manager-local
+services:
+  manager-proxy:
+    image: caddy:2.10-alpine
+    network_mode: host
+    environment:
+      MANAGER_PORT: ${MANAGER_PORT:-4300}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - proxy-data:/data/caddy
+  server-1:
+    build: .
+    hostname: server-1
+    privileged: true
+    cgroup: host
+    tmpfs: [/run, /run/lock]
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    environment:
+      SERVER_ROOT_PASSWORD: ${SERVER_ROOT_PASSWORD:?Set SERVER_ROOT_PASSWORD in .env}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - "2222:22"     # SSH, used by Manager onboarding
+      - "10080:80"    # apps over HTTP via the agent's Caddy
+      - "10443:443"   # apps over HTTPS
+volumes:
+  proxy-data:
