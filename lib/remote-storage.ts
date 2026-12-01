@@ -157,6 +157,8 @@ export async function createRemoteStorageService(serverId:string,appId:string,bo
       if(item.provider==='redis'&&(!/^\d{1,2}$/.test(dbName)||Number(dbName)>15))throw new ApiError('Redis database must be between 0 and 15',400)
     }
     const prefix=name(body.envPrefix||serviceName.toUpperCase(),'environment prefix',40).toUpperCase();options.pendingPrimary=body.applicationPrimary===true;options.backupEnabled=item.provider==='postgresql'&&body.backupEnabled===true
+    // Matches the local data-services check, before the unique constraint turns it into a raw database error.
+    if((await client.query('select 1 from remote_storage_services where app_id=$1 and (name=$2 or env_prefix=$3)',[appId,serviceName,prefix])).rowCount)throw new ApiError(`This application already has a database named "${serviceName}" or using the ${prefix}_ prefix. Choose another name.`,409)
     await client.query(`insert into remote_storage_services(id,server_id,app_id,connection_id,name,database_name,username,password_ciphertext,env_prefix,options,created_by) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[id,serverId,appId,item.connection_id||item.id,serviceName,dbName,username,encryptSecret(secretValue),prefix,JSON.stringify(options),actor])
     await client.query('update remote_apps set storage_catalog_enabled=true where server_id=$1 and id=$2',[serverId,appId])
     const connection={provider:item.provider,host:item.host,port:item.port,tls:item.tls_enabled,database:dbName,username,password:secretValue,caPem:(item.connection_options||item.options)?.caPem,...(options.authSource?{authSource:options.authSource}:{})}
