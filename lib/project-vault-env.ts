@@ -7,7 +7,8 @@ import { resolveVaultEnvironment, vaultMarkers } from './vault-env'
  * Values a project on this Manager takes from the vault (vault:generate, vault:provided, vault:deployer/...;
  * see vault-env.ts), by name, from its effective .env files. Deploys, restarts, the console and workers pass
  * them as environment variables, which apps read ahead of their .env files (Next.js, dotenv, Laravel), so
- * the secrets never touch the disk. Empty, without any vault call, when the files ask for nothing.
+ * the app's .env files keep only markers (PM2's saved process list and the rollback snapshot of a release
+ * do hold the values, readable only by the Manager's own account). Empty, without any vault call, when the files ask for nothing.
  */
 export async function projectVaultEnv(projectId: string, rootPath: string, projectType: string | null | undefined, purpose: string): Promise<Record<string, string>> {
   // Production files too: deploys, restarts and workers run the app in production, where frameworks load
