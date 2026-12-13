@@ -294,7 +294,13 @@ async function publishOne(vault: VaultClient, source: SyncSource, row: Record<st
     } else if (existing && existing.version > (known ?? 0)) {
       throw new Error(`The vault has a newer value at ${path} (version ${existing.version}) that the Manager did not write, so the Manager's value was not copied over it. The Manager's value is the one in use: change the credential in the Manager, or disable the newer vault version, then the next sync copies it.`)
     } else {
-      ({ version } = await vault.put(path, value, `Copied from the Manager (${source.label})`, { type: source.type ?? 'password', labels: source.labels(row) }))
+      // Conditional on the version just read: a person who adds one in between keeps theirs as the latest.
+      try {
+        ({ version } = await vault.put(path, value, `Copied from the Manager (${source.label})`, { type: source.type ?? 'password', labels: source.labels(row), expectedLatest: existing?.version ?? 0 }))
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) throw new Error(`The vault value at ${path} changed while the Manager was copying it, so the Manager's value was not copied over it. The next sync checks it again.`)
+        throw error
+      }
     }
     // Only replace the exact value we published; a concurrent Manager write is picked up next time.
     const updated = await client.query(`update ${source.table} set ${source.column} = $1 where ${key} = $2 and ${source.column} = $3`, [tagSecret(path, version, current), row.id, current])

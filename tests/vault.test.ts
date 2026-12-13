@@ -100,3 +100,19 @@ test('the in-memory vault keeps versions and labels', async () => {
   vault.offline = true
   await assert.rejects(vault.get('servers/a/x', 'read it'), (error: any) => error.status === 503)
 })
+
+test('a conditional store sends the version it read and maps a conflict to 409', async () => {
+  const { calls, vault } = fakeVault((operation, body) => {
+    if (operation === 'secrets.ensure') return { body: { created: false, path: body.path } }
+    if (operation === 'versions.add') return body.expectedLatest === 2 ? { body: { version: 3, etag: 'e' } } : { status: 409, body: { error: { code: 'version_conflict', message: 'changed' } } }
+    return { status: 400, body: { error: { code: 'bad', message: 'unexpected' } } }
+  })
+  assert.deepEqual(await vault.put('servers/a/databases/b/password', 'secret', 'copy', { expectedLatest: 2 }), { version: 3 })
+  assert.equal(calls[0].body.expectedLatest, undefined, 'the condition is not sent with secrets.ensure')
+  assert.equal(calls[1].body.expectedLatest, 2)
+  await assert.rejects(vault.put('servers/a/databases/b/password', 'secret', 'copy', { expectedLatest: 1 }), (error: any) => error.status === 409)
+
+  const memory = new MemoryVault()
+  await memory.put('servers/a/databases/b/password', 'one', 'seed', { expectedLatest: 0 })
+  await assert.rejects(memory.put('servers/a/databases/b/password', 'two', 'copy', { expectedLatest: 0 }), (error: any) => error.status === 409)
+})

@@ -11,8 +11,11 @@ export interface VaultSecretSummary { path: string; version: number; updatedAt: 
 export interface VaultClient {
   readonly backend: string
   get(path: string, purpose: string): Promise<{ value: string; version: number }>
-  /** Stores a new version, creating the secret (and its folders) on first write. */
-  put(path: string, value: string, purpose: string, options?: { type?: SecretType; labels?: Record<string, string> }): Promise<{ version: number }>
+  /**
+   * Stores a new version, creating the secret (and its folders) on first write. With expectedLatest (the
+   * latest version read, 0 for none) it fails with 409 if someone added a version since.
+   */
+  put(path: string, value: string, purpose: string, options?: { type?: SecretType; labels?: Record<string, string>; expectedLatest?: number }): Promise<{ version: number }>
   /** Names and versions under a prefix, never values. */
   list(prefix: string): Promise<VaultSecretSummary[]>
   /**
@@ -61,10 +64,10 @@ export class SynergyVault implements VaultClient {
     } catch (error) { translate(error, 'read the secret') }
   }
 
-  async put(path: string, value: string, purpose: string, options: { type?: SecretType; labels?: Record<string, string> } = {}) {
+  async put(path: string, value: string, purpose: string, options: { type?: SecretType; labels?: Record<string, string>; expectedLatest?: number } = {}) {
     if (typeof value !== 'string' || !value || value.length > 65536) throw new ApiError('Secret values must be 1 to 65,536 characters', 400)
     try {
-      const { version } = await this.client.put(this.ref(path), value, vaultPurpose(purpose), options.type ?? 'password', { labels: options.labels })
+      const { version } = await this.client.put(this.ref(path), value, vaultPurpose(purpose), options.type ?? 'password', { labels: options.labels, expectedLatest: options.expectedLatest })
       return { version }
     } catch (error) { translate(error, 'save the secret') }
   }
@@ -121,12 +124,13 @@ export class MemoryVault implements VaultClient {
     return { value: history[history.length - 1], version: history.length }
   }
 
-  async put(path: string, value: string, purpose: string, options: { labels?: Record<string, string> } = {}) {
+  async put(path: string, value: string, purpose: string, options: { labels?: Record<string, string>; expectedLatest?: number } = {}) {
     this.check()
     vaultPurpose(purpose)
     if (typeof value !== 'string' || !value) throw new ApiError('Secret values must be 1 to 65,536 characters', 400)
     const key = vaultPath(path)
     const history = this.versions.get(key) ?? []
+    if (options.expectedLatest !== undefined && options.expectedLatest !== history.length) throw new ApiError(`The vault could not save the secret: ${key} changed`, 409)
     history.push(value)
     this.versions.set(key, history)
     if (options.labels) this.labels.set(key, options.labels)
