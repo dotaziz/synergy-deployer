@@ -29,7 +29,7 @@ export async function saveRemoteEnvironmentFile(serverId:string,appId:string,bod
     const files=remoteEnvironmentFiles(app)
     if(typeof body.previousContent!=='string'||body.previousContent!==(files[file]||''))throw new ApiError('This file changed elsewhere. Reload it before saving.',409)
     files[file]=body.content
-    let environment;try{environment={...parseEnvironmentText(files['.env']||''),...(app.project_type==='laravel'?{}:parseEnvironmentText(files['.env.local']||''))};validateApp({...app,start_cmd:app.start_cmd||'npm start',environment});checkVaultMarkers(environment,files,app.project_type)}catch(error){throw new ApiError((error as Error).message,400)}
+    let environment;try{environment={...parseEnvironmentText(files['.env']||''),...(app.project_type==='laravel'?{}:parseEnvironmentText(files['.env.local']||''))};validateApp({...app,start_cmd:app.start_cmd||'npm start',environment});checkVaultMarkers(environment,files,app.project_type,appId)}catch(error){throw new ApiError((error as Error).message,400)}
     await client.query("update remote_apps set env_files_ciphertext=$3,env_ciphertext=$4,env_names=$5,setup_decisions=setup_decisions||jsonb_build_object('environment','reviewed') where server_id=$1 and id=$2",[serverId,appId,encryptSecret(JSON.stringify(files)),encryptSecret(JSON.stringify(environment)),Object.keys(environment).sort()])
     await client.query('insert into audit_logs(user_id,action,resource,details) values($1,$2,$3,$4)',[actor,'remote.environment.save',appId,JSON.stringify({serverId,file})])
     await client.query('commit');return{ok:true}

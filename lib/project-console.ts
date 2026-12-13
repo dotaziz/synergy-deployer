@@ -35,12 +35,22 @@ export async function resolveConsoleWorkingDirectory(root: string, requested?: u
   return target
 }
 
-export async function readProjectEnvironment(root: string, type: string) {
+/** Production adds the files Next.js and Vite load in production, in their precedence order (later wins). */
+export async function readProjectEnvironment(root: string, type: string, mode: 'development' | 'production' = 'development') {
+  const { env, unreadable } = await readProjectEnvironmentFiles(root, type, mode)
+  if (unreadable.length) throw unreadable[0].error
+  return env
+}
+
+/** Like readProjectEnvironment, but reads every file it can and lists the ones it could not, instead of throwing. */
+export async function readProjectEnvironmentFiles(root: string, type: string, mode: 'development' | 'production' = 'development') {
   const env: Record<string, string> = {}
-  for (const file of type === 'laravel' ? ['.env'] : ['.env', '.env.local']) {
+  const unreadable: Array<{ file: string; error: unknown }> = []
+  const files = type === 'laravel' ? ['.env'] : mode === 'production' ? ['.env', '.env.production', '.env.local', '.env.production.local'] : ['.env', '.env.local']
+  for (const file of files) {
     try { Object.assign(env, parse(await readFile(path.join(root, file)))) } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push({ file, error })
     }
   }
-  return env
+  return { env, unreadable }
 }

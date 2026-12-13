@@ -13,6 +13,18 @@ const nextConfig = {
     '/api/server-agent/*': ['./db/migrations/025_managed_servers.sql', './db/migrations/026_remote_app_setup.sql', './db/migrations/027_remote_agent_updates.sql', './db/migrations/028_remote_operations.sql', './db/migrations/029_remote_infrastructure.sql', './db/migrations/030_remote_resources.sql'],
   },
   env: { NEXT_PUBLIC_MANAGER_VERSION: version, NEXT_PUBLIC_MANAGER_COMMIT: sourceCommit },
+  poweredByHeader: false,
+  async headers() {
+    // SAMEORIGIN, not DENY: the database browser frames phpMyAdmin through /api/database-browser on this origin.
+    // Referrer-Policy same-origin (not no-referrer) keeps the Origin header that requireSameOrigin checks.
+    // No HSTS here: the Manager may be reached over plain HTTP on a LAN; set it at the HTTPS proxy instead.
+    return [{ source: '/:path*', headers: [
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+      { key: 'Referrer-Policy', value: 'same-origin' },
+      { key: 'Content-Security-Policy', value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" },
+    ] }]
+  },
 }
 
 module.exports = nextConfig

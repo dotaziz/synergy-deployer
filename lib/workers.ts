@@ -97,6 +97,9 @@ export async function controlWorker(worker: WorkerRecord, action: 'start' | 'sto
       undefined,
       undefined,
       env,
+      // PM2 starts the worker with this command's environment. Not the Manager's: it holds the vault
+      // API key and the Manager's own credentials. Deploys and restarts start apps the same way.
+      false,
     )
   } else {
     result = await runCommand(
@@ -105,6 +108,7 @@ export async function controlWorker(worker: WorkerRecord, action: 'start' | 'sto
       undefined,
       undefined,
       env,
+      false,
     )
   }
 

@@ -1,6 +1,6 @@
 import { ApiError } from './api'
 import { query } from './db'
-import { readProjectEnvironment } from './project-console'
+import { readProjectEnvironmentFiles } from './project-console'
 import { resolveVaultEnvironment, vaultMarkers } from './vault-env'
 
 /**
@@ -10,11 +10,16 @@ import { resolveVaultEnvironment, vaultMarkers } from './vault-env'
  * the secrets never touch the disk. Empty, without any vault call, when the files ask for nothing.
  */
 export async function projectVaultEnv(projectId: string, rootPath: string, projectType: string | null | undefined, purpose: string): Promise<Record<string, string>> {
-  // An unreadable .env file is not this lookup's to report: the app cannot read it either, and deploys
-  // and restarts have always carried on without it.
-  let fileEnv: Record<string, string>
-  try { fileEnv = await readProjectEnvironment(rootPath, projectType ?? '') } catch { return {} }
+  // Production files too: deploys, restarts and workers run the app in production, where frameworks load
+  // .env.production(.local), so a marker there would otherwise reach the app as its literal text.
+  const { env: fileEnv, unreadable } = await readProjectEnvironmentFiles(rootPath, projectType ?? '', 'production')
   if (!Object.keys(vaultMarkers(fileEnv)).length) return {}
+  // Without markers an unreadable file changes nothing here, and deploys have always carried on past one.
+  // With markers it might override or add one, so resolving the rest would be a guess: refuse instead of
+  // letting the app start with a marker's text as its secret.
+  if (unreadable.length) {
+    throw new ApiError(`${unreadable.map(item => item.file).join(', ')} could not be read, so the application's vault values cannot be filled in reliably. Fix or remove ${unreadable.length > 1 ? 'those files' : 'that file'}.`, 409)
+  }
   const row = (await query<{ name: string; environment: string | null }>('select name, environment from projects where id=$1', [projectId])).rows[0]
   if (!row) throw new ApiError('Application not found', 404)
   const fill = await resolveVaultEnvironment({ id: projectId, name: row.name, environment_name: row.environment, project_type: projectType }, fileEnv, `${purpose} ${row.name}`)

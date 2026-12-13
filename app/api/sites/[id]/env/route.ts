@@ -39,7 +39,7 @@ export async function POST(request:Request,context:Context){try{
         const {ensureProjectSetupSchema}=await import('@/lib/project-setup');await ensureProjectSetupSchema()
         if((await query('select project_id from project_setup where project_id=$1 and completed_at is null',[id])).rowCount)throw new ApiError('Prepare the repository in Setup before saving environment files',409)
       }
-      checkVaultMarkers({},{[path.basename(filename)]:body.content as string},projectType)
+      checkVaultMarkers({},{[path.basename(filename)]:body.content as string},projectType,id)
       await saveEnvironmentFile(filename,body.content as string,body.previousContent)
       return NextResponse.json({ok:true})
     }finally{await release()}

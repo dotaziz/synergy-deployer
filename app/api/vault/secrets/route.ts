@@ -3,6 +3,7 @@ import { ApiError, jsonError } from '@/lib/api'
 import { audit } from '@/lib/audit'
 import { getSessionFromCookie } from '@/lib/auth'
 import { requireRole } from '@/lib/rbac'
+import { readBody, requireSameOrigin } from '@/lib/request-body'
 import { requireVault } from '@/lib/vault'
 import { VAULT_PREFIXES, vaultPath, vaultPurpose } from '@/lib/vault-policy'
 
@@ -31,9 +32,12 @@ export async function POST(request: Request) {
   try {
     const user = await getSessionFromCookie()
     requireRole(user, ['admin'])
-    const body = await request.json().catch(() => ({}))
+    // A cookie-authenticated write: refuse requests from other sites, even same-site ones.
+    requireSameOrigin(request)
+    const body = await readBody(request, 64_000)
     const path = valid(() => vaultPath(body.path))
     const purpose = valid(() => vaultPurpose(body.purpose))
+    if (typeof body.value !== 'string' || !body.value) throw new ApiError('value must be a non-empty string', 400)
     const { version } = await requireVault().put(path, body.value, purpose)
     await audit(user?.id, 'vault.secret.write', `vault:${path}`, { version, purpose })
     return NextResponse.json({ ok: true, path, version })

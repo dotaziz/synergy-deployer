@@ -55,6 +55,10 @@ test('project environment parsing preserves framework precedence without inherit
   await writeFile(path.join(root, '.env'), 'VALUE=base\nDATABASE_NAME=project_db\n')
   await writeFile(path.join(root, '.env.local'), 'VALUE=local\n')
   assert.deepEqual(await readProjectEnvironment(root, 'node'), { VALUE: 'local', DATABASE_NAME: 'project_db' })
+  await writeFile(path.join(root, '.env.production'), 'VALUE=production\nTOKEN=vault:generate\n')
+  await writeFile(path.join(root, '.env.production.local'), 'DATABASE_NAME=prod_db\n')
+  assert.deepEqual(await readProjectEnvironment(root, 'node', 'production'), { VALUE: 'local', DATABASE_NAME: 'prod_db', TOKEN: 'vault:generate' }, 'production files load in framework order')
+  assert.deepEqual(await readProjectEnvironment(root, 'node'), { VALUE: 'local', DATABASE_NAME: 'project_db' }, 'the console still reads development files')
   assert.deepEqual(await readProjectEnvironment(root, 'laravel'), { VALUE: 'base', DATABASE_NAME: 'project_db' })
 })
 

@@ -11,10 +11,13 @@ import { segment } from './vault-sync'
 //   SESSION_SECRET=vault:generate:password:48  the same, 48 characters
 //   JWT_SECRET=vault:generate:key              a random key, 32 bytes, base64url (vault:generate:key:64 for 64 bytes)
 //   STRIPE_KEY=vault:provided                  a value a person adds once in the vault; the deploy says where
-//   SHARED_TOKEN=vault:deployer/<path>         an existing secret in the deployer area, e.g. another app's
+//   SHARED_TOKEN=vault:deployer/shared/<path>  a secret an administrator shares with applications
+//   OWN_VALUE=vault:deployer/app-<this app's id>/<path>   one of this application's own secrets
 //
 // Generated and provided values live at deployer/app-<application id>/<environment>/<NAME> in the Manager's
-// vault project. The Manager stores only the marker. Each deploy fills in the current value, so a value
+// vault project. An application may reference only its own folder and deployer/shared/: operators edit
+// environments and run consoles, so a reference to another application's folder would hand them that
+// application's secrets (and the database passwords the sync keeps under deployer/). The Manager stores only the marker. Each deploy fills in the current value, so a value
 // changed in the vault reaches the next deploy, and the secret itself is never kept in the Manager's database.
 
 const GENERATE = /^vault:generate(?::(password|key)(?::(\d{1,3}))?)?$/
@@ -75,14 +78,50 @@ function refuseExposed(names: string[], projectType: string | null | undefined) 
   throw new ApiError(`${exposed.join(', ')}: ${projectType === 'angular' ? 'browser apps' : 'public variables'} cannot take secrets from the vault, because they are built into browser code that every visitor can read. Keep secrets in the app's backend.`, 400)
 }
 
+// $NAME and ${NAME} as dotenv-expand (Next.js, Vite) reads them; \$ is a literal dollar.
+const EXPANSION = /(?<!\\)\$\{?([A-Za-z_][A-Za-z0-9_]*)/g
+
+/**
+ * Refuses public variables that expand a vault-filled variable. Frameworks expand `$NAME` in .env files from
+ * the process environment, where the deploy puts the real value, so NEXT_PUBLIC_X=$DB_PASSWORD would build the
+ * secret into browser code even though NEXT_PUBLIC_X holds no marker itself.
+ */
+function refuseExpansion(entries: Array<[string, string]>, markerNames: Set<string>, projectType: string | null | undefined) {
+  if (!markerNames.size) return
+  const refs = (value: string) => [...value.matchAll(EXPANSION)].map(match => match[1])
+  // Expansion is recursive (DATABASE_URL=...$DB_PASSWORD, then NEXT_PUBLIC_DSN=$DATABASE_URL), so a variable
+  // carries a vault value if it expands any variable that does: grow the set until nothing changes.
+  const carrying = new Set(markerNames)
+  for (let grew = true; grew;) {
+    grew = false
+    for (const [name, value] of entries) {
+      if (!carrying.has(name) && refs(value).some(ref => carrying.has(ref))) { carrying.add(name); grew = true }
+    }
+  }
+  const leaking = new Set<string>()
+  for (const [name, value] of entries) {
+    if (projectType !== 'angular' && !PUBLIC_NAME.test(name)) continue
+    for (const ref of refs(value)) if (carrying.has(ref)) leaking.add(`${name} (uses $${ref})`)
+  }
+  if (!leaking.size) return
+  throw new ApiError(`${[...leaking].join(', ')}: public variables are built into browser code, so they cannot include a value the vault fills in, directly or through another variable. Keep secrets in the app's backend.`, 400)
+}
+
 /**
  * Refuses an environment (or .env file) with a malformed vault value, or a vault value a browser could read,
  * when it is saved rather than at the next deploy. Every line of every file is checked, including lines that
  * another file overrides. A 400 names the variable.
  */
-export function checkVaultMarkers(environment: Record<string, unknown>, files?: Record<string, string>, projectType?: string | null) {
+export function checkVaultMarkers(environment: Record<string, unknown>, files?: Record<string, string>, projectType?: string | null, appId?: string | null) {
   const names = new Set<string>()
-  const check = (name: string, value: unknown) => { if (parseVaultMarker(name, value)) names.add(name) }
+  const entries: Array<[string, string]> = []
+  const check = (name: string, value: unknown) => {
+    entries.push([name, String(value ?? '')])
+    const marker = parseVaultMarker(name, value)
+    if (!marker) return
+    if (marker.kind === 'reference' && appId) refuseForeignReference(name, marker.path, appId)
+    names.add(name)
+  }
   for (const [name, value] of Object.entries(environment)) check(name, String(value ?? ''))
   // Line by line, so one line in a syntax this parser does not know cannot hide a marker on another.
   for (const content of Object.values(files ?? {})) for (const line of content.split(/\r?\n/)) {
@@ -91,6 +130,25 @@ export function checkVaultMarkers(environment: Record<string, unknown>, files?: 
     for (const [name, value] of Object.entries(parsed)) check(name, value)
   }
   refuseExposed([...names], projectType)
+  refuseExpansion(entries, names, projectType)
+}
+
+/** The deployer/ area every application may read: values an administrator chose to share. */
+export const SHARED_VAULT_FOLDER = 'deployer/shared'
+
+/** Whether an application may read a referenced path: its own folder (any environment) or the shared one. */
+export function referenceAllowed(appId: string, path: string) {
+  return path.startsWith(`${SHARED_VAULT_FOLDER}/`) || path.startsWith(`deployer/app-${appId}/`)
+}
+
+function refuseForeignReference(name: string, path: string, appId: string) {
+  if (referenceAllowed(appId, path)) return
+  throw new ApiError(`${name}: vault:${path} is not this application's. Applications read their own secrets (deployer/app-${appId}/...) and shared ones under ${SHARED_VAULT_FOLDER}/. Ask an administrator to put the value in ${SHARED_VAULT_FOLDER}/.`, 400)
+}
+
+/** Values worth hiding in logs, longest first. Very short values would hide ordinary text, so they are left out. */
+export function redactableValues(values: Record<string, string>) {
+  return [...new Set(Object.values(values).filter(value => value.length >= 6))].sort((a, b) => b.length - a.length)
 }
 
 const fingerprint = (markers: Record<string, string>) => JSON.stringify(Object.keys(markers).sort().map(name => [name, markers[name]]))
@@ -124,6 +182,7 @@ export async function resolveVaultEnvironment(app: { id: string; name: string; e
   const names = Object.keys(markers)
   if (!names.length) return null
   refuseExposed(names, app.project_type)
+  refuseExpansion(Object.entries(environment), new Set(names), app.project_type)
   const client = vault === undefined ? getVault() : vault
   if (!client) throw new ApiError(`This application takes ${names.join(', ')} from the vault, but the vault is not configured for this Manager`, 409)
   const labels = { app: app.name.slice(0, 200), environment: (app.environment_name || 'production').slice(0, 200), managed_by: 'manager' }
@@ -132,7 +191,11 @@ export async function resolveVaultEnvironment(app: { id: string; name: string; e
   for (const name of names) {
     const marker = parseVaultMarker(name, markers[name])!
     if (marker.kind === 'provision') provision[name] = provisionEntry(marker, labels)
-    else references.push([name, marker.path])
+    else {
+      // Checked here, before anything is read, as well as when the environment is saved.
+      refuseForeignReference(name, marker.path, app.id)
+      references.push([name, marker.path])
+    }
   }
   const values: Record<string, string> = {}
   if (Object.keys(provision).length) Object.assign(values, (await client.provision(applicationVaultFolder(app), provision, purpose)).values)

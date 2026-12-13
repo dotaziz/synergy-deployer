@@ -111,7 +111,7 @@ export async function changeRemoteSetup(serverId: string, appId: string, body: R
       const fields=['install_cmd','build_cmd','start_cmd','deploy_script','pre_deploy_cmd','post_deploy_cmd','port','health_path','access_mode','hostname','ip_address','ip_port','runtime_versions']
       const update=Object.fromEntries(fields.filter(key=>Object.hasOwn(body,key)).map(key=>[key,body[key]]))
       const environment=body.environment === undefined ? JSON.parse(decryptSecret(app.env_ciphertext)) : body.environment
-      checkVaultMarkers(environment,undefined,body.project_type ?? app.project_type)
+      checkVaultMarkers(environment,undefined,body.project_type ?? app.project_type,app.id)
       const config=validateApp({...app,...update,environment})
       const metrics=(await client.query('select metrics from managed_servers where id=$1',[serverId])).rows[0]?.metrics
       validateRuntimeSelection(config.runtime_versions,metrics)

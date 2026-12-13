@@ -5,7 +5,7 @@ process.env.MANAGER_ENCRYPTION_KEY ||= 'test-only-manager-encryption-key'
 
 import { ApiError } from '../lib/api'
 import { MemoryVault, setVaultForTests } from '../lib/vault'
-import { applicationVaultFolder, checkVaultMarkers, fillVaultEnvironment, parseVaultMarker, resolveVaultEnvironment, vaultMarkers } from '../lib/vault-env'
+import { applicationVaultFolder, checkVaultMarkers, fillVaultEnvironment, parseVaultMarker, redactableValues, referenceAllowed, resolveVaultEnvironment, vaultMarkers } from '../lib/vault-env'
 
 const app = { id: '5e6f7a8b-1111-2222-3333-444444444444', name: 'Payroll API', environment_name: 'Production' }
 const folder = 'deployer/app-5e6f7a8b-1111-2222-3333-444444444444/production'
@@ -53,20 +53,20 @@ test('a deploy generates once, then gets the same values; provided values must b
   assert.deepEqual(fillVaultEnvironment(environment, undefined, fill).environment, { NODE_ENV: 'production', ...fill.values })
 })
 
-test('references read existing deployer secrets; .env files are filled with literal quoting and keep comments', async () => {
+test('references read shared deployer secrets; .env files are filled with literal quoting and keep comments', async () => {
   const vault = new MemoryVault()
-  await vault.put('deployer/app-shared/production/TOKEN', `p$HOME"x`, 'seed')
-  const environment = { SHARED_TOKEN: 'vault:deployer/app-shared/production/TOKEN', APP_KEY: 'vault:generate', PLAIN: '1' }
-  const files = { '.env': '# app\nSHARED_TOKEN="vault:deployer/app-shared/production/TOKEN"\nexport APP_KEY=vault:generate\nPLAIN=1\n', '.env.local': '' }
+  await vault.put('deployer/shared/production/TOKEN', `p$HOME"x`, 'seed')
+  const environment = { SHARED_TOKEN: 'vault:deployer/shared/production/TOKEN', APP_KEY: 'vault:generate', PLAIN: '1' }
+  const files = { '.env': '# app\nSHARED_TOKEN="vault:deployer/shared/production/TOKEN"\nexport APP_KEY=vault:generate\nPLAIN=1\n', '.env.local': '' }
   const fill = (await resolveVaultEnvironment(app, environment, 'deploy', vault))!
   const result = fillVaultEnvironment(environment, files, fill)
   assert.equal(result.environment.SHARED_TOKEN, `p$HOME"x`)
   assert.equal(result.files!['.env'], `# app\nSHARED_TOKEN='p$HOME"x'\nexport APP_KEY='${fill.values.APP_KEY}'\nPLAIN=1\n`, 'single quotes: no escapes and no $ expansion')
   // A value no single-quoted form can hold keeps its marker line; the environment variable carries it.
-  await vault.put('deployer/app-shared/production/TOKEN', `it's$HOME\\x`, 'rotate')
+  await vault.put('deployer/shared/production/TOKEN', `it's$HOME\\x`, 'rotate')
   const again = (await resolveVaultEnvironment(app, environment, 'deploy', vault))!
   const filledAgain = fillVaultEnvironment(environment, files, again)
-  assert.match(filledAgain.files!['.env'], /^SHARED_TOKEN="vault:deployer\/app-shared\/production\/TOKEN"$/m)
+  assert.match(filledAgain.files!['.env'], /^SHARED_TOKEN="vault:deployer\/shared\/production\/TOKEN"$/m)
   assert.equal(filledAgain.environment.SHARED_TOKEN, `it's$HOME\\x`)
 })
 
@@ -112,4 +112,37 @@ test('a changed environment, an unconfigured vault or an offline vault stops the
   assert.deepEqual(vaultMarkers({ A: 'vault:generate', B: 'x' }), { A: 'vault:generate' })
   vault.offline = true
   assert.match(await status(resolveVaultEnvironment(app, { A: 'vault:generate' }, 'deploy', vault)), /^503: The vault is unavailable/)
+})
+
+test("an application cannot reference another application's secrets, at save or at deploy", async () => {
+  const vault = new MemoryVault()
+  const other = 'deployer/app-99999999-1111-2222-3333-444444444444/production/DB_PASSWORD'
+  await vault.put(other, 'someone-elses-password', 'seed')
+  await vault.put(`${folder}/OWN`, 'mine', 'seed')
+  assert.match(await status(resolveVaultEnvironment(app, { STOLEN: `vault:${other}` }, 'deploy', vault)), /^400: STOLEN: .*not this application's/)
+  assert.match(await status(resolveVaultEnvironment(app, { LEGACY: 'vault:deployer/payroll-api-5e6f7a8b/database/password' }, 'deploy', vault)), /^400: LEGACY/, 'synced database passwords are not shared either')
+  assert.throws(() => checkVaultMarkers({ STOLEN: `vault:${other}` }, undefined, 'node', app.id), /not this application's/)
+  assert.throws(() => checkVaultMarkers({}, { '.env': `STOLEN=vault:${other}\n` }, 'node', app.id), /STOLEN/)
+  assert.equal((await resolveVaultEnvironment(app, { OWN: `vault:${folder}/OWN` }, 'deploy', vault))?.values.OWN, 'mine', 'its own folder is fine')
+  assert.ok(referenceAllowed(app.id, 'deployer/shared/x/TOKEN'))
+  assert.ok(!referenceAllowed(app.id, 'deployer/sharedx/TOKEN'), 'only the shared folder itself')
+  assert.ok(!referenceAllowed(app.id, `deployer/app-${app.id}x/production/K`), 'not an id that merely starts the same')
+})
+
+test('values hidden in logs: longest first, short ones left alone', () => {
+  assert.deepEqual(redactableValues({ A: 'short', B: 'a-much-longer-secret', C: 'medium1', D: 'medium1' }), ['a-much-longer-secret', 'medium1'])
+})
+
+test('public variables cannot expand a variable the vault fills in', async () => {
+  assert.throws(() => checkVaultMarkers({ DB_PASSWORD: 'vault:generate', NEXT_PUBLIC_DSN: 'postgres://app:$DB_PASSWORD@db/app' }, undefined, 'next'), /NEXT_PUBLIC_DSN \(uses \$DB_PASSWORD\)/)
+  assert.throws(() => checkVaultMarkers({}, { '.env': 'SECRET=vault:provided\nVITE_KEY=${SECRET}\n' }, 'vite'), /VITE_KEY/)
+  assert.doesNotThrow(() => checkVaultMarkers({ DB_PASSWORD: 'vault:generate', DATABASE_URL: 'postgres://app:$DB_PASSWORD@db/app', NEXT_PUBLIC_HOST: '$HOSTNAME' }, undefined, 'next'), 'server variables and non-vault expansions are fine')
+  assert.doesNotThrow(() => checkVaultMarkers({ DB_PASSWORD: 'vault:generate', NEXT_PUBLIC_PRICE: '\\$DB_PASSWORD' }, undefined, 'next'), 'an escaped dollar is literal')
+  assert.match(await status(resolveVaultEnvironment({ ...app, project_type: 'next' }, { TOKEN: 'vault:generate', NEXT_PUBLIC_TOKEN: '$TOKEN' }, 'deploy', new MemoryVault())), /^400: NEXT_PUBLIC_TOKEN/, 'checked again at deploy')
+})
+
+test('a public variable cannot reach a vault value through another variable', async () => {
+  const env = { DB_PASSWORD: 'vault:generate', DATABASE_URL: 'postgres://app:$DB_PASSWORD@db/app', DSN: '${DATABASE_URL}', NEXT_PUBLIC_DSN: '$DSN' }
+  assert.throws(() => checkVaultMarkers(env, undefined, 'next'), /NEXT_PUBLIC_DSN \(uses \$DSN\)/)
+  assert.match(await status(resolveVaultEnvironment({ ...app, project_type: 'next' }, env, 'deploy', new MemoryVault())), /^400: NEXT_PUBLIC_DSN/)
 })

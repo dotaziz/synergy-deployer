@@ -10,6 +10,7 @@ const DEFAULTS = {
     resolveVaultEnvironment: async () => null,
     fillVaultEnvironment: (environment, files) => ({ environment, files }),
     checkVaultMarkers: () => {},
+    redactableValues: () => [],
   },
   '@/lib/project-vault-env': { projectVaultEnv: async () => ({}) },
 };

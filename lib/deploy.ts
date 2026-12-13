@@ -1,5 +1,6 @@
 import { query } from '@/lib/db'
 import { projectVaultEnv } from '@/lib/project-vault-env'
+import { redactableValues } from '@/lib/vault-env'
 import { runCommand } from '@/lib/exec'
 import { prepareGitAccess, gitEnvironment, gitCommand } from '@/lib/git-access'
 import { existsSync, readFileSync } from 'fs'
@@ -444,7 +445,10 @@ async function runDeployAsync(project: DeployProject, options: DeployOptions, de
   const branch = project.default_branch || 'main'
   const root = release.candidate
   const check = () => throwIfCancelled(deploymentId)
-  const redact = (value: string) => value.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+  // Values the app takes from the vault, longest first. Deployment logs are readable by viewers, so
+  // anything a build prints from its environment is hidden before it is stored.
+  const vaultSecrets: string[] = []
+  const redact = (value: string) => vaultSecrets.reduce((text, secret) => text.split(secret).join('[redacted]'), value.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@'))
   const logWriter = createDeploymentLogWriter(chunk => query("UPDATE deployments SET log=COALESCE(log,'') || $1 WHERE id=$2", [chunk, deploymentId]))
   logWriter.append(log)
   const flush = () => logWriter.flush()
@@ -629,13 +633,15 @@ async function runDeployAsync(project: DeployProject, options: DeployOptions, de
     const startCommand = getStartCommand(project)
     if (startCommand) managedStartCommand(startCommand, normalizeProjectType(project.project_type), project.port)
     // Managed values (vault, then databases) are applied over the .env files, at build and at runtime.
-    const databaseEnv = { ...await projectVaultEnv(project.id, root, project.project_type, 'deploy'), ...await getProjectDatabaseEnv(project.id), ...await getProjectDataServiceEnv(project.id) }
+    const vaultEnv = await projectVaultEnv(project.id, root, project.project_type, 'deploy')
+    vaultSecrets.push(...redactableValues(vaultEnv))
+    const databaseEnv = { ...vaultEnv, ...await getProjectDatabaseEnv(project.id), ...await getProjectDataServiceEnv(project.id) }
     const projectEnv = { ...loadProjectEnvFile(root, project.project_type), ...databaseEnv,
       ...projectRuntimeEnvironment(project.runtime_versions), ...getProjectPortEnvironment(project.project_type, project.port),
       BRANCH: branch, npm_config_prefer_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' }
     const initialFileEnv = JSON.stringify(loadProjectEnvFile(project.root_path, project.project_type))
     const execute = (command: string, env: Record<string, string> = projectEnv, cwd = root) =>
-      runDeploymentCommand(command, cwd, env, chunk => { void append(chunk).catch(() => {}) }, check)
+      runDeploymentCommand(command, cwd, env, chunk => { void append(chunk).catch(() => {}) }, check, undefined, vaultSecrets)
     const inspect = (command: string) => runDeploymentCommand(command, root, { ...projectEnv, NODE_ENV: 'development' },
       () => {}, check, 0)
     // An administrator can deliberately deploy past the gate: for this one deployment, or for
@@ -810,10 +816,11 @@ async function runDeployAsync(project: DeployProject, options: DeployOptions, de
       if (!current?.pm_exec_path || !current.pm_cwd) throw new Error('Incomplete PM2 process configuration; refusing activation without a rollback definition')
       const settings = Object.fromEntries(['args', 'node_args', 'instances', 'watch', 'ignore_watch', 'autorestart', 'max_memory_restart', 'kill_timeout', 'shutdown_with_message', 'listen_timeout', 'wait_ready', 'restart_delay', 'exp_backoff_restart_delay', 'log_date_format', 'merge_logs'].filter(key => current[key] !== undefined).map(key => [key, current[key]]))
       previousProcessFile = path.join(release.base, 'pm2-previous.config.json')
-      // This generated file stays in the ACL-protected workspace and is never streamed to logs.
+      // It holds the running app's environment, vault values included: owner-only on Linux and macOS (the
+      // workspace ACL protects it on Windows), created fresh in a new workspace, and never streamed to logs.
       await writeFile(previousProcessFile, JSON.stringify({ apps: [{ ...settings, name: project.pm2_name,
         script: current.pm_exec_path, cwd: current.pm_cwd, interpreter: current.exec_interpreter,
-        exec_mode: current.exec_mode, env: current.env, out_file: current.pm_out_log_path, error_file: current.pm_err_log_path }] }))
+        exec_mode: current.exec_mode, env: current.env, out_file: current.pm_out_log_path, error_file: current.pm_err_log_path }] }), { mode: 0o600, flag: 'wx' })
     }
     // Pause admission of new project cron jobs, but give a short in-flight job time
     // to finish instead of discarding a fully verified candidate because of a race.

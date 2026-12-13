@@ -21,6 +21,7 @@ The Manager copies the credentials it creates into Synergy Vault, so staff find 
 
 - A copied value is stored in the Manager as `vault:<path>@<version>#<encrypted value>`. `decryptSecret` reads this form, so the rest of the Manager is unchanged, and deployments keep working if the vault is briefly unreachable.
 - The Manager stays in charge of these credentials: it applies password changes to the real database, and the next sync stores the new value as a new vault version. Change them in the Manager, not in the vault.
+- If someone adds a value in the vault anyway, the sync does not overwrite it: that credential's copy fails, naming the path and version, until the credential is changed in the Manager or the newer vault version is disabled. A vault that already holds the Manager's value (a copy interrupted before the Manager recorded it) is reused, not copied again.
 - Passwords that are still being changed (pending) are never copied.
 
 Covered:
@@ -56,20 +57,25 @@ Instead of typing a credential into an application's environment, set its value 
 | `vault:generate:password:48` | The same, 48 characters |
 | `vault:generate:key` | A random key, 32 bytes, base64url. `vault:generate:key:64` for 64 bytes |
 | `vault:provided` | A value a person adds once in the vault. Until then the deploy stops and names the exact path |
-| `vault:deployer/<path>` | An existing secret in the deployer area, e.g. a token another application generated |
+| `vault:deployer/shared/<path>` | A secret an administrator shares with applications, e.g. a token several apps use |
+| `vault:deployer/app-<this app's id>/<path>` | One of the application's own secrets, e.g. from another of its environments |
 
 Generated and provided values live at `deployer/app-<application id>/<environment>/<NAME>`, labelled with the app's name, for example `deployer/app-5e6f7a8b-1111-2222-3333-444444444444/production/SESSION_SECRET`. The folder follows the application's id, so renaming an app keeps its secrets; changing its environment name starts a new folder. Markers work in the environment editor and in `.env` / `.env.local` files, for applications on managed servers and for applications this Manager runs itself.
 
 - On managed servers, the agent receives the real values in the environment and `.env` files of the deploy job; the Manager's database keeps only the markers.
 - For applications this Manager runs, the `.env` files on disk keep the markers, and the real values are passed as environment variables, which apps read ahead of `.env` files (Next.js, dotenv, Laravel). Deploys, restarts, start-method switches, console commands and workers all fill them in.
 - Only the effective value counts: a marker in `.env` that `.env.local` overrides is ignored (Laravel reads `.env` only).
-- References read only `deployer/`. Server logins and integration tokens (`servers/`, `integrations/`, `manager/`) stay readable by administrators alone, since operators can edit environments and run consoles.
+- References read only the application's own folder and `deployer/shared/`. Another application's secrets, the database passwords the sync keeps under `deployer/`, and server logins and integration tokens (`servers/`, `integrations/`, `manager/`) stay out of reach, since operators can edit environments and run consoles. To share a value, an administrator puts it under `deployer/shared/`.
+- Deployment logs hide the values the vault filled in (6 characters or longer), also when a build prints them.
+- Disabling or destroying every version of a generated secret takes it out of use: the next deploy stops and says so, instead of quietly generating a new value. Enable a version, add one, or delete the secret to have a new one generated.
 - A misspelled marker (`vault:generte`, `vault:provded`) is refused when the environment is saved, naming the variable. Other values that happen to start with `vault:` (a cache prefix such as `vault:sessions`) are ordinary values.
-- Values a browser could read cannot use markers: anything in Angular apps, and public variables elsewhere (`NEXT_PUBLIC_*`, `NUXT_PUBLIC_*`, `EXPO_PUBLIC_*`, `VITE_*`, `REACT_APP_*`, `GATSBY_*`), which frameworks build into client code. Keep those secrets in the app's backend.
+- Values a browser could read cannot use markers: anything in Angular apps, and public variables elsewhere (`NEXT_PUBLIC_*`, `NUXT_PUBLIC_*`, `EXPO_PUBLIC_*`, `VITE_*`, `REACT_APP_*`, `GATSBY_*`), which frameworks build into client code. Keep those secrets in the app's backend. A public variable also cannot expand a variable the vault fills in, directly (`NEXT_PUBLIC_URL=postgres://app:$DB_PASSWORD@db`) or through another variable (`NEXT_PUBLIC_DSN=$DATABASE_URL`), since the framework would build the real value in.
+- If an env file of an application that uses markers cannot be read (a `.env.production` that is a folder, say), deploys, restarts, workers and console commands stop and name the file, rather than run with a marker's text in place of its value.
+- Markers in `.env.production` and `.env.production.local` are filled in too, for the applications this Manager runs: frameworks load those files in production.
 
 - One vault call per deploy fetches everything, before the deploy transaction opens. Deploys running at the same time get the same generated values.
 - A value changed in the vault reaches the next deploy. Markers suit secrets the application itself owns (signing keys, session secrets, tokens it checks); add a new version in the vault and deploy to rotate one. Database passwords the Manager creates keep coming from Storage, which also changes them on the database.
-- If the vault is unreachable, deploys, restarts and workers of applications that use markers stop with a clear error; other applications deploy as before. The console still runs, without those values, and says why. Plain values keep working without the vault.
+- If the vault is unreachable, deploys, restarts, workers and console commands of applications that use markers stop with a clear error, so nothing runs with a marker's text in place of its value; other applications deploy as before, and git commands in the console still work. Plain values keep working without the vault.
 - A value that contains a single quote or a line break keeps its marker line in the `.env` file, since no double-quoted form reads back identically in every parser; the environment variable carries the real value.
 - The Manager's key needs **Can edit** on `deployer` (already part of setup step 2).
 

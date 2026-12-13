@@ -238,7 +238,7 @@ export async function saveRemoteApp(serverId: string, appId: string | null, body
       envCipher = previous.env_ciphertext; envNames = previous.env_names
     } else {
       const projectType = appId ? (await client.query('select project_type from remote_apps where id=$1 and server_id=$2', [appId, serverId])).rows[0]?.project_type : typeof body.project_type === 'string' ? body.project_type : null
-      checkVaultMarkers(app.environment, undefined, projectType); envCipher = encryptSecret(JSON.stringify(app.environment)); envNames = Object.keys(app.environment).sort() }
+      checkVaultMarkers(app.environment, undefined, projectType, appId); envCipher = encryptSecret(JSON.stringify(app.environment)); envNames = Object.keys(app.environment).sort() }
     const values = [serverId,app.name,app.repo_url,app.branch,app.install_cmd,app.build_cmd,app.start_cmd,app.port,app.health_path,
       app.access_mode,app.hostname,app.ip_address,app.ip_port,connectionId,envCipher,envNames]
     const result = appId ? await client.query(`update remote_apps set name=$2,repo_url=$3,branch=$4,install_cmd=$5,build_cmd=$6,start_cmd=$7,

@@ -3,6 +3,7 @@ import { ApiError, jsonError } from '@/lib/api'
 import { audit } from '@/lib/audit'
 import { getSessionFromCookie } from '@/lib/auth'
 import { requireRole } from '@/lib/rbac'
+import { readBody, requireSameOrigin } from '@/lib/request-body'
 import { requireVault } from '@/lib/vault'
 import { vaultPath, vaultPurpose } from '@/lib/vault-policy'
 
@@ -17,7 +18,8 @@ export async function POST(request: Request) {
   try {
     const user = await getSessionFromCookie()
     requireRole(user, ['admin'])
-    const body = await request.json().catch(() => ({}))
+    requireSameOrigin(request)
+    const body = await readBody(request, 4_000)
     let path: string, purpose: string
     try { path = vaultPath(body.path); purpose = vaultPurpose(body.purpose) } catch (error) { throw new ApiError(error instanceof Error ? error.message : 'Invalid request', 400) }
     const vault = requireVault()

@@ -1,3 +1,4 @@
+import { ApiError } from './api'
 import { db, query } from './db'
 import { decryptSecret, tagSecret, vaultTag } from './secret-crypto'
 import { getVault, type VaultClient } from './vault'
@@ -252,20 +253,52 @@ export async function syncSecretsToVault(options: { dryRun?: boolean; serverId?:
  * lock is held makes the final update miss; the newer value is then published by the next run as a
  * later version, so the vault's latest version always ends up matching the Manager.
  */
+// The vault version the sync last wrote (or found) at each path, so a value someone added in the vault
+// afterwards is noticed instead of silently replaced.
+let syncStateSchema: Promise<unknown> | undefined
+function ensureSyncState() {
+  return syncStateSchema ??= query(`create table if not exists vault_sync_versions (
+    path text primary key, version integer not null, updated_at timestamptz not null default now())`).catch(error => { syncStateSchema = undefined; throw error })
+}
+
+async function latestInVault(vault: VaultClient, path: string, label: string) {
+  try { return await vault.get(path, `Checked before copying from the Manager (${label})`) } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }
+}
+
 async function publishOne(vault: VaultClient, source: SyncSource, row: Record<string, any>, path: string): Promise<'copied' | 'skipped'> {
+  await ensureSyncState()
   const client = await db.connect()
   try {
     await client.query('begin')
     const key = source.key ?? 'id'
     await client.query('select pg_advisory_xact_lock(hashtext($1))', [`vault-sync:${source.table}:${row.id}`])
     const current = (await client.query(`select ${source.column} as stored from ${source.table} where ${key} = $1`, [row.id])).rows[0]?.stored as string | null | undefined
-    if (!current || vaultTag(current)) { await client.query('commit'); return 'skipped' }
+    const tag = vaultTag(current)
+    if (tag) {
+      // Remember what earlier syncs (and versions of the Manager before this table existed) published.
+      await client.query('insert into vault_sync_versions (path, version) values ($1, $2) on conflict (path) do nothing', [tag.path, tag.version])
+    }
+    if (!current || tag) { await client.query('commit'); return 'skipped' }
     const plain = await (source.decrypt ?? decryptSecret)(current)
     const value = source.encode ? source.encode(plain) : plain
     if (!value) { await client.query('commit'); return 'skipped' }
-    const { version } = await vault.put(path, value, `Copied from the Manager (${source.label})`, { type: source.type ?? 'password', labels: source.labels(row) })
+    const known = (await client.query('select version from vault_sync_versions where path = $1', [path])).rows[0]?.version as number | undefined
+    const existing = await latestInVault(vault, path, source.label)
+    let version: number
+    if (existing && existing.value === value) {
+      // Already there (for example from a run interrupted after the copy): tag it, no duplicate version.
+      version = existing.version
+    } else if (existing && existing.version > (known ?? 0)) {
+      throw new Error(`The vault has a newer value at ${path} (version ${existing.version}) that the Manager did not write, so the Manager's value was not copied over it. The Manager's value is the one in use: change the credential in the Manager, or disable the newer vault version, then the next sync copies it.`)
+    } else {
+      ({ version } = await vault.put(path, value, `Copied from the Manager (${source.label})`, { type: source.type ?? 'password', labels: source.labels(row) }))
+    }
     // Only replace the exact value we published; a concurrent Manager write is picked up next time.
     const updated = await client.query(`update ${source.table} set ${source.column} = $1 where ${key} = $2 and ${source.column} = $3`, [tagSecret(path, version, current), row.id, current])
+    await client.query('insert into vault_sync_versions (path, version) values ($1, $2) on conflict (path) do update set version = excluded.version, updated_at = now()', [path, version])
     await client.query('commit')
     return updated.rowCount ? 'copied' : 'skipped'
   } catch (error) {

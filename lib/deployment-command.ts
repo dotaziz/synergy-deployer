@@ -8,7 +8,9 @@ export async function runDeploymentCommand(
   env: Record<string, string>,
   append: (message: string) => void,
   checkCancelled: () => void,
-  heartbeatMs = 30_000
+  heartbeatMs = 30_000,
+  /** Values to hide in the output as it streams, also when one is split across chunks. */
+  redact: string[] = []
 ) {
   checkCancelled()
   const controller = new AbortController()
@@ -24,6 +26,7 @@ export async function runDeploymentCommand(
     const result = await runCommand(command, cwd, DEPLOYMENT_COMMAND_TIMEOUT_MS, append, env, false, {
       signal: controller.signal,
       heartbeatMs,
+      redact,
     })
     checkCancelled()
     return result
