@@ -3,6 +3,7 @@
   "version": "2.34.1",
   "private": true,
   "scripts": {
+    "prepare": "node -e \"try{require('node:child_process').execFileSync('git',['config','core.hooksPath','.githooks'],{stdio:'ignore'})}catch{}\"",
     "dev": "next dev -p 4000",
     "build": "next build",
     "start": "next start -p 4000",

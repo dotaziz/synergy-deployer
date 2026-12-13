@@ -1,0 +1,20 @@
+#!/bin/sh
+# Refuses a commit whose staged changes contain a secret (API key, token, private key, password).
+# Enabled by `npm install` (the "prepare" script sets core.hooksPath to .githooks).
+# Needs gitleaks: https://github.com/gitleaks/gitleaks#installing
+# A false positive: add a `gitleaks:allow` comment on that line. To skip once: SKIP_GITLEAKS=1 git commit ...
+
+if [ "${SKIP_GITLEAKS:-}" = "1" ]; then
+  echo "pre-commit: secret scan skipped (SKIP_GITLEAKS=1)" >&2
+  exit 0
+fi
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed, so staged changes cannot be checked for secrets." >&2
+  echo "Install it (https://github.com/gitleaks/gitleaks#installing), or skip once with SKIP_GITLEAKS=1." >&2
+  exit 1
+fi
+# gitleaks 8.19+ has "git --pre-commit"; older releases use "protect".
+if gitleaks git --help >/dev/null 2>&1; then
+  exec gitleaks git --pre-commit --staged --redact --no-banner
+fi
+exec gitleaks protect --staged --redact --no-banner
