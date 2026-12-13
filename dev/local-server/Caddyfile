@@ -1,6 +1,8 @@
 # HTTPS in front of the local Manager (npm run dev on :4300), signed by Caddy's local CA.
 # The agent requires HTTPS. Export its CA for Manager: see README.md
 {
+	# Listen only for this machine and its containers (host.docker.internal is the docker0 bridge), never the LAN.
+	default_bind 127.0.0.1 {$DOCKER_HOST_IP:172.17.0.1}
 	skip_install_trust
 	admin off
 	http_port 9080

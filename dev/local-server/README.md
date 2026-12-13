@@ -40,3 +40,7 @@ Databases: **Infrastructure → Runtimes & tools → PostgreSQL → Install** wi
 - Agent log: `docker compose exec server-1 journalctl -u manager-agent -f`
 - Shell: `docker compose exec server-1 bash`
 - Remove everything: `docker compose down -v` (then remove the server in Manager).
+
+## Network exposure
+
+Everything listens on this machine only: the published ports on `127.0.0.1`, and the proxy on `127.0.0.1` plus the docker0 bridge (`172.17.0.1`), which is what `host.docker.internal` reaches from the container. The server is privileged and logs in as root with a password, so do not publish it on other interfaces. If your docker0 bridge has another address, set `DOCKER_HOST_IP` for the proxy.

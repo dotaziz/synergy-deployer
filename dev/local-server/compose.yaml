@@ -5,6 +5,7 @@ services:
     network_mode: host
     environment:
       MANAGER_PORT: ${MANAGER_PORT:-4300}
+      DOCKER_HOST_IP: ${DOCKER_HOST_IP:-172.17.0.1}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro,z
       - proxy-data:/data/caddy
@@ -21,8 +22,8 @@ services:
     extra_hosts:
       - host.docker.internal:host-gateway
     ports:
-      - "2222:22"     # SSH, used by Manager onboarding
-      - "10080:80"    # apps over HTTP via the agent's Caddy
-      - "10443:443"   # apps over HTTPS
+      - "127.0.0.1:2222:22"     # SSH, used by Manager onboarding
+      - "127.0.0.1:10080:80"    # apps over HTTP via the agent's Caddy
+      - "127.0.0.1:10443:443"   # apps over HTTPS
 volumes:
   proxy-data:
