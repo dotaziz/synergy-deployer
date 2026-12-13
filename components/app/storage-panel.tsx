@@ -158,7 +158,7 @@ export function StoragePanel({ projectId, projectName, projectType, role, onChan
   const syncEnv = () => run(async () => {
     const body = await confirmAndSync()
     if (!body) return 'Nothing changed. Variables are still injected automatically at the next deployment.'
-    return `${body.keys.length} variables written to .env${body.restart?.success ? ' and the application restarted' : '; restart needs attention'}.`
+    return `${body.keys.length} variables written to .env${body.restart?.success ? ' and the application restarted' : body.restart?.error ? `. ${body.restart.error}` : '; restart needs attention'}.`
   })
 
   const create = () => run(async () => {

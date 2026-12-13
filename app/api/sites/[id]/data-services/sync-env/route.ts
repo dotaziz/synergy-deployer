@@ -11,11 +11,12 @@ import { runCommand } from '@/lib/exec'
 import { requireRole } from '@/lib/rbac'
 import { projectRuntimeEnvironment } from '@/lib/runtimes'
 import { envBackupDir } from '@/lib/paths'
+import { projectVaultEnv } from '@/lib/project-vault-env'
 
 const ALLOWED_ENV_FILES = ['.env', '.env.local']
 const MANAGED_START = '# >>> Manager project data services'
 const MANAGED_END = '# <<< Manager project data services'
-const CONTROL_PLANE_KEYS = ['JWT_SECRET', 'MANAGER_ENCRYPTION_KEY', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'DATABASE_HOST', 'DATABASE_PORT', 'DATABASE_NAME', 'DATABASE_USER', 'DATABASE_PASSWORD']
+const CONTROL_PLANE_KEYS = ['JWT_SECRET', 'MANAGER_ENCRYPTION_KEY', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'DATABASE_HOST', 'DATABASE_PORT', 'DATABASE_NAME', 'DATABASE_USER', 'DATABASE_PASSWORD', 'VAULT_URL', 'VAULT_API_KEY', 'VAULT_PROJECT', 'VAULT_ENABLED']
 
 function frameworkIdentityKeys(projectType: string) {
   if (projectType === 'laravel') return ['DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME']
@@ -147,18 +148,27 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
     }
-    let restart = { attempted: false, success: false }
+    const restart: { attempted: boolean; success: boolean; error?: string } = { attempted: false, success: false }
     if (body.restart !== false && /^[A-Za-z0-9._-]+$/.test(rows[0].pm2_name)) {
       restart.attempted = true
-      const removedManagedKeys = [...previousManagedKeys].filter((key) => values[key] === undefined)
-      const applicationEnv = {
-        ...Object.fromEntries([...CONTROL_PLANE_KEYS, ...removedManagedKeys].map((key) => [key, ''])),
-        ...parseEnv(mergedContent),
-        ...projectRuntimeEnvironment(rows[0].runtime_versions),
-        ...values,
+      // --update-env replaces the process environment, so values the .env files take from the vault must be
+      // filled in here too; otherwise the app restarts with marker text such as vault:generate as its secret.
+      // If they cannot be read, the app keeps running as it was and the error says why.
+      let vaultEnv: Record<string, string> | undefined
+      try { vaultEnv = await projectVaultEnv(projectId, rows[0].root_path, rows[0].project_type, 'restart') }
+      catch (error) { restart.error = `Not restarted: ${error instanceof Error ? error.message : 'the vault values could not be read'}` }
+      if (vaultEnv) {
+        const removedManagedKeys = [...previousManagedKeys].filter((key) => values[key] === undefined)
+        const applicationEnv = {
+          ...Object.fromEntries([...CONTROL_PLANE_KEYS, ...removedManagedKeys].map((key) => [key, ''])),
+          ...parseEnv(mergedContent),
+          ...vaultEnv,
+          ...projectRuntimeEnvironment(rows[0].runtime_versions),
+          ...values,
+        }
+        const result = await runCommand(`pm2 restart "${rows[0].pm2_name}" --update-env`, rows[0].root_path, 60_000, undefined, applicationEnv, false)
+        restart.success = result.code === 0
       }
-      const result = await runCommand(`pm2 restart "${rows[0].pm2_name}" --update-env`, rows[0].root_path, 60_000, undefined, applicationEnv, false)
-      restart.success = result.code === 0
     }
     await audit(user?.id, 'project.data-service.sync-env', `project:${projectId}`, { file: fileName, keys, backupFile, configCacheCleared, restart })
     return NextResponse.json({ ok: true, ...preview, keys, backupFile, configCacheCleared, restart })

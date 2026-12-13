@@ -46,7 +46,9 @@ export async function POST(request: Request, context: Context) {
   let release: (() => Promise<void>) | undefined
   try {
     const user = await getSessionFromCookie()
-    requireRole(user, ['admin', 'operator'])
+    // Commands run as the Manager's own OS user, so they can read the Manager's .env.local (vault key,
+    // JWT secret) and its process environment. That is admin-level access whatever the role says.
+    requireRole(user, ['admin'])
     requireSameOrigin(request)
     const body = await readBody(request,16000)
     const invalid = validateConsoleCommand(body?.command)
