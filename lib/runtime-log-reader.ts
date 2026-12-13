@@ -2,12 +2,14 @@ import { open,lstat,readFile } from 'node:fs/promises'
 import path from 'node:path'
 import {parseEnvironmentText} from './environment-text'
 export async function runtimeLogSecrets(root:string,processEnvironment:Record<string,unknown>={}){
-  const values:Record<string,unknown>={...processEnvironment}
+  // Every value from both sources: a file can hold a vault marker under the same name as the real value the
+  // process runs with, so merging by name would redact the marker and leave the secret in the log.
+  const values:Array<[string,unknown]>=Object.entries(processEnvironment)
   for(const name of ['.env','.env.local','.env.production','.env.production.local']){
     const filename=path.join(root,name)
-    try{const info=await lstat(filename);if(!info.isFile()||info.isSymbolicLink()||info.size>200000)throw Error('Application environment cannot be safely read');Object.assign(values,parseEnvironmentText(await readFile(filename,'utf8')))}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+    try{const info=await lstat(filename);if(!info.isFile()||info.isSymbolicLink()||info.size>200000)throw Error('Application environment cannot be safely read');values.push(...Object.entries(parseEnvironmentText(await readFile(filename,'utf8'))))}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
   }
-  return Object.entries(values).flatMap(([key,value])=>typeof value==='string'&&value&&(value.length>=4||/secret|password|token|api.?key/i.test(key))?[value]:[])
+  return values.flatMap(([key,value])=>typeof value==='string'&&value&&(value.length>=4||/secret|password|token|api.?key/i.test(key))?[value]:[])
 }
 export function redactRuntimeLog(content:string,secrets:string[]){
   const values=new Set<string>()
